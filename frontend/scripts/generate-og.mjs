@@ -20,7 +20,7 @@ const texts = {
 
 const offers = [
   { store: 'F-Mart', color: '#4a3aa7', price: '570 ₸', best: true },
-  { store: 'Gramad', color: '#eb6834', price: '610 ₸' },
+  { store: 'GraMad', color: '#eb6834', price: '610 ₸' },
   { store: 'Magnum', color: '#2a78d6', price: '650 ₸' },
 ]
 

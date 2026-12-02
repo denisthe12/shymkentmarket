@@ -19,8 +19,8 @@ export const SNAPSHOT = '18.11.2026'
 /** Дата, на которую сверены цифры в статьях (post.updated) */
 export const PUBLISHED = '2026-11-18'
 
-/** Сети, цены которых сравнивает Shymkent Market. Названия — как storeName в API (коды MAGNUM, GRAMAD, FMART) */
-export const STORES = { magnum: 'Magnum', gramad: 'Gramad', fmart: 'F-Mart' } as const
+/** Сети, цены которых сравнивает Shymkent Market (коды MAGNUM, GRAMAD, FMART). Названия — как в брендинге сетей */
+export const STORES = { magnum: 'Magnum', gramad: 'GraMad', fmart: 'F-Mart' } as const
 /** Порядок столбцов в SAME_ITEM_PRICES */
 export const STORE_ORDER = [STORES.magnum, STORES.gramad, STORES.fmart] as const
 
@@ -145,8 +145,8 @@ export const SRC = {
   usda: { title: 'USDA FoodData Central — состав продуктов', url: 'https://fdc.nal.usda.gov/' },
   who: { title: 'ВОЗ: здоровое питание (информационный бюллетень)', url: 'https://www.who.int/ru/news-room/fact-sheets/detail/healthy-diet' },
   foodSafety: { title: 'ВОЗ: пять принципов безопасности пищевых продуктов', url: 'https://www.who.int/ru/news-room/fact-sheets/detail/food-safety' },
-  gramadWolt: { title: 'Wolt: магазины Gramad в Шымкенте', url: 'https://wolt.com/ru/kaz/shymkent/brand/gramad' },
-  gramad2gis: { title: '2ГИС: супермаркет Gramad, Шымкент', url: 'https://2gis.kz/shymkent/firm/70000001091444488' },
+  gramadWolt: { title: 'Wolt: магазины GraMad в Шымкенте', url: 'https://wolt.com/ru/kaz/shymkent/brand/gramad' },
+  gramad2gis: { title: '2ГИС: супермаркет GraMad, Шымкент', url: 'https://2gis.kz/shymkent/firm/70000001091444488' },
   fmartSite: { title: 'F-Mart: доставка продуктов на дом в Шымкенте', url: 'https://f-mart.kz/' },
   fmartDelivery: { title: 'F-Mart: условия доставки', url: 'https://f-mart.kz/legal/dostavka/' },
   protectRights: { title: 'Закон РК «О защите прав потребителей» (adilet.zan.kz)', url: 'https://adilet.zan.kz/rus/docs/Z100000274_' },

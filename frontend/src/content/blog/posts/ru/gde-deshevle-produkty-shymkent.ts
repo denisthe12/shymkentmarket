@@ -12,7 +12,7 @@ export const post: Post = {
   authorId: 'editorial',
   category: 'prices',
   needsSnapshot: true,
-  title: 'Где дешевле продукты в Шымкенте: Magnum, Gramad и F-Mart',
+  title: 'Где дешевле продукты в Шымкенте: Magnum, GraMad и F-Mart',
   shortTitle: 'Где дешевле продукты в Шымкенте',
   description: 'Сравниваем одинаковые товары в трёх сетях Шымкента: кто чаще дешевле, насколько расходятся цены и как выбрать магазин под свой список.',
   blocks: [
