@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { arbuzCatalogUrl, isArbuzCatalogUrl, readArbuzCatalogPage, withArbuzSession } from '../src/scrape/stores/arbuz/transport.js'
+import { arbuzCatalogUrl, isArbuzCatalogUrl, matchesArbuzCategory, readArbuzCatalogPage, withArbuzSession } from '../src/scrape/stores/arbuz/transport.js'
 import { createHttpClient, Limiter, runStore, type Clock, type StoreModule } from '../src/scrape/core/index.js'
 
 
@@ -18,6 +18,15 @@ it('uses only the public canonical route for the confirmed discount root and two
   expect(isArbuzCatalogUrl(root + '/19986?limit=40')).toBe(false)
   expect(isArbuzCatalogUrl(root + '/225443?limit=40')).toBe(false)
   expect(isArbuzCatalogUrl(root.replace('arbuz.kz', 'example.test') + '?limit=40')).toBe(false)
+})
+
+it('allows the observed discount envelope only for its confirmed children', () => {
+  expect(matchesArbuzCategory('224710', '225443')).toBe(true)
+  expect(matchesArbuzCategory('225504', '225443')).toBe(true)
+  expect(matchesArbuzCategory('225443', '225443')).toBe(true)
+  expect(matchesArbuzCategory('19986', '225443')).toBe(false)
+  expect(matchesArbuzCategory('224710', '225504')).toBe(false)
+  expect(matchesArbuzCategory('225504', undefined)).toBe(false)
 })
 
 const path = ['Синтетический каталог']

@@ -49,6 +49,11 @@ export function arbuzCatalogUrl(category: string, page: number): string {
   return url.href
 }
 
+// The public discount child endpoint reports the parent ID in its envelope.
+export function matchesArbuzCategory(requested: string, received: string | undefined): boolean {
+  return received === requested || (received === discountRoot && discountChildren.has(requested))
+}
+
 export function isArbuzCatalogUrl(input: string): boolean {
   const url = URL.parse(input)
   if (!url || url.origin !== origin) return false

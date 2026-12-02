@@ -5,7 +5,7 @@ import type { StoreLimits } from '../../core/limits.js'
 import { assertArbuzScope, resolveArbuzProductPath, type ArbuzScopeEntry } from './scope.js'
 import { parseArbuzTree, type ArbuzCategory } from './tree.js'
 import { ArbuzParseError } from './parse.js'
-import { ArbuzAccessError, readArbuzCatalogPage, withArbuzSession, type ArbuzGuestContext } from './transport.js'
+import { ArbuzAccessError, matchesArbuzCategory, readArbuzCatalogPage, withArbuzSession, type ArbuzGuestContext } from './transport.js'
 
 type Task = { category: string; page: number }
 type Progress = { page: number; count: number; last: number; ids: Map<string, number> }
@@ -100,7 +100,7 @@ function createArbuzModule(
     }
     const result = await readArbuzCatalogPage(http, category.id, task.page, category.path, signal)
     const page = result.page
-    if (result.categoryId !== category.id || !page || page.current !== task.page || page.limit !== PAGE_SIZE) {
+    if (!matchesArbuzCategory(category.id, result.categoryId) || !page || page.current !== task.page || page.limit !== PAGE_SIZE) {
       throw new Error('Arbuz: unexpected category or page metadata')
     }
     const { count, last, current, next } = page
