@@ -18,6 +18,12 @@ describe('isVariableWeight', () => {
     expect(isVariableWeight('GRAMAD', { name: 'Картофель', rawPayload: { priceUnit: 'kg' } })).toBe(false)
     expect(isVariableWeight('GRAMAD', { name: 'КАРТОФЕЛЬ КГ', rawPayload: {} })).toBe(false)
   })
+  it('FMART is weighted only by the isWeighted payload flag', () => {
+    expect(isVariableWeight('FMART', { name: 'Картофель', rawPayload: { isWeighted: true, priceUnit: 'kg' } })).toBe(true)
+    expect(isVariableWeight('FMART', { name: 'Картофель', rawPayload: {} })).toBe(false)
+    expect(isVariableWeight('FMART', { name: 'Картофель', rawPayload: { priceUnit: 'kg' } })).toBe(false)
+    expect(isVariableWeight('FMART', { name: 'Картофель', rawPayload: { priceUnit: 'kg', weightSource: 'fresh500' } })).toBe(false)
+  })
   it('other chains are never weighted, even with the flag', () => {
     expect(isVariableWeight('STORE_A' as StoreCode, { name: 'Картофель', rawPayload: { isWeighted: true, priceUnit: 'kg' } })).toBe(false)
   })
