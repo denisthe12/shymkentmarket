@@ -1,3 +1,4 @@
+import { requireArbuzBaselineLock } from '../scrape/stores/arbuz/baseline.js'
 import { createArbuzBrowserGuest } from '../scrape/stores/arbuz/guest.js'
 import { collectManualArbuz, manualArbuzBudgets } from '../scrape/stores/arbuz/manual.js'
 
@@ -24,6 +25,7 @@ const terminate = () => cancelled.abort(new Error('Arbuz: terminated'))
 process.on('SIGINT', interrupt)
 process.on('SIGTERM', terminate)
 try {
+  const baselineDir = requireArbuzBaselineLock(process.env.ARBUZ_SZPT_BASELINE_DIR, process.env.ARBUZ_SZPT_BASELINE_FD)
   const budgets = manualArbuzBudgets(args, resume, true)
   const deadline = new AbortController()
   const timer = setTimeout(() => deadline.abort(new Error('Arbuz: wall time exhausted')), budgets.minutes * 60_000)
@@ -31,7 +33,7 @@ try {
   const signal = AbortSignal.any([cancelled.signal, deadline.signal])
   try {
     await collectManualArbuz(() => guest, process.env.SOURCES_DIR, budgets, signal, console.log, undefined, {
-      head: process.env.ARBUZ_RUN_HEAD ?? '', resume, szpt: true,
+      head: process.env.ARBUZ_RUN_HEAD ?? '', resume, szpt: true, baselineDir,
     })
   } catch (error) {
     const stats = guest.stats()

@@ -40,6 +40,17 @@ if [[ ! -r node_modules/tsx/dist/loader.mjs ]]; then
 fi
 node --import tsx src/cli/arbuz-manual.ts --check-szpt || exit $?
 run_parent=$(realpath -- "$HOME/tmp") || exit 2
+baseline_dir="$run_parent/arbuz-szpt-baselines"
+if ! mkdir -m 700 -- "$baseline_dir" 2>/dev/null && [[ ! -d $baseline_dir ]]; then
+  echo "Arbuz: cannot create shared SZPT baseline directory" >&2
+  exit 2
+fi
+if [[ -L $baseline_dir || $(stat -c '%a:%u' -- "$baseline_dir") != "700:$(id -u)" ]]; then
+  echo "Arbuz: shared SZPT baseline directory must be private" >&2
+  exit 2
+fi
+exec {baseline_fd}<"$baseline_dir" || exit 2
+flock -n "$baseline_fd" || { echo "Arbuz: another SZPT run holds the baseline lock" >&2; exit 2; }
 if [[ $mode == --szpt-resume ]]; then
   run_dir=$(realpath -e -- "$resume_dir") || exit 2
   if [[ $run_dir != "$resume_dir" || ${run_dir%/*} != "$run_parent" ||
@@ -73,6 +84,7 @@ printf 'head=%s\nstart_utc=%s\nrequests=%s\npages_per_category=%s\nwall_minutes=
 # Keep the log consumer and this shell alive to record the scraper exit.
 trap ':' INT TERM
 env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 SOURCES_DIR="$run_dir" ARBUZ_RUN_HEAD="$head_sha" \
+  ARBUZ_SZPT_BASELINE_DIR="$baseline_dir" ARBUZ_SZPT_BASELINE_FD="$baseline_fd" \
   node --import tsx src/cli/arbuz-manual.ts "$mode" "$requests" "$pages" "$minutes" 2>&1 | tee -i -- "$log"
 statuses=("${PIPESTATUS[@]}")
 trap - INT TERM

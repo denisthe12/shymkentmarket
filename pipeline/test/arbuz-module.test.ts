@@ -11,6 +11,7 @@ import type { ArbuzCategory } from '../src/scrape/stores/arbuz/tree.js'
 import { collectManualArbuz, manualArbuzBudgets, manualArbuzOutput } from '../src/scrape/stores/arbuz/manual.js'
 import { parseArbuzTree } from '../src/scrape/stores/arbuz/tree.js'
 import { DEFAULT_PUBLISH_CATEGORIES } from '../src/mapping/scope.js'
+import { openArbuzSzptBaseline } from '../src/scrape/stores/arbuz/baseline.js'
 import { openArbuzCheckpoint } from '../src/scrape/stores/arbuz/checkpoint.js'
 import { parseArbuzProduct } from '../src/scrape/stores/arbuz/parse.js'
 import {
@@ -484,6 +485,7 @@ describe('Arbuz SZPT candidate', () => {
   const unrelated = { id: '999002', parentId: null, path: ['Новый другой корень'] }
   const log = () => {}
   const head = 'b'.repeat(40)
+  const newBaseline = () => mkdtempSync(join(tmpdir(), 'arbuz-szpt-baseline-test-'))
 
   it('pins the 19 leaves and all 12 potential slugs, keeping the three mixed paths unresolved', () => {
     expect(ARBUZ_SZPT_SCOPE).toHaveLength(19)
@@ -544,7 +546,8 @@ describe('Arbuz SZPT candidate', () => {
       })
       return frame(id, page, count, data)
     }
-    const runOptions = { head, resume: false, szpt: true }
+    const baselineDir = newBaseline()
+    const runOptions = { head, resume: false, szpt: true, baselineDir }
     const budgets = manualArbuzBudgets(['150','30','20'], false, true)
     try {
       const firstRun = context((id, page) => supplied(id, page), nodes)
@@ -574,8 +577,9 @@ describe('Arbuz SZPT candidate', () => {
       expect(() => assertArbuzSzptCoverage({ ...file, sourceStats: {
         ...file.sourceStats, unknown_count_unavailable: unknown.id,
       } }, hash)).toThrow(/unknown_count_unavailable/)
-      expect(() => assertArbuzSzptPublication(file, new Set(DEFAULT_PUBLISH_CATEGORIES))).toThrow(/origin/)
-      expect(() => assertArbuzSzptPublication({ ...file, city: 'Shymkent' }, new Set(['milk']))).toThrow(/slug/)
+      expect(() => assertArbuzSzptPublication(file, new Set(DEFAULT_PUBLISH_CATEGORIES))).not.toThrow()
+      expect(() => assertArbuzSzptPublication({ ...file, city: 'Shymkent' }, new Set(DEFAULT_PUBLISH_CATEGORIES))).toThrow(/origin/)
+      expect(() => assertArbuzSzptPublication(file, new Set(['milk']))).toThrow(/slug/)
       const smaller = file.products.slice(0, Math.floor(file.products.length * 0.89))
       const prior = readFileSync(out)
       expect(() => acceptScrape(out, { ...file, products: smaller, sourceStats: {
@@ -584,12 +588,106 @@ describe('Arbuz SZPT candidate', () => {
       expect(readFileSync(out)).toEqual(prior)
       expect(() => openArbuzCheckpoint(folder, ARBUZ_SZPT_SCOPE, 'c'.repeat(40), true, ARBUZ_SZPT_IDENTITY)).toThrow(/HEAD/)
       expect(() => openArbuzCheckpoint(folder, ARBUZ_SZPT_SCOPE, head, true, ARBUZ_SZPT_IDENTITY.replace('Almaty','Shymkent'))).toThrow(/scope/)
-    } finally { rmSync(folder, { recursive: true, force: true }) }
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+      rmSync(baselineDir, { recursive: true, force: true })
+    }
   }, 20000)
+
+  it('compares separate runs to the last accepted SZPT snapshot, only promoting a drop of 10% or less', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'arbuz-szpt-baseline-test-'))
+    const nodes = treeMarkup(ARBUZ_TREE_INVENTORY)
+    const budgets = manualArbuzBudgets(['150', '30', '20'], false, true)
+    const signal = new AbortController().signal
+    const totalMinimum = ARBUZ_SZPT_SCOPE.reduce((sum, leaf) => sum + leaf.minimum, 0)
+    const folder = () => mkdtempSync(join(root, 'arbuz-szpt-run-'))
+    const collect = (directory: string, amount: number, resume = false) => {
+      const provider = context((id, page) => {
+        const count = planned.get(id)!.minimum + (id === first.id ? amount - totalMinimum : 0)
+        const size = Math.min(40, count - (page - 1) * 40)
+        return frame(id, page, count, Array.from({ length: size }, (_, i) => item(`${id}-${page}-${i}`)))
+      }, nodes)
+      const create = vi.fn(() => provider)
+      return { create, result: collectManualArbuz(create, directory, budgets, signal, log, fakeClock(),
+        { head, resume, szpt: true, baselineDir: root }) }
+    }
+    try {
+      const initial = folder()
+      // First SZPT run ignores a legacy file, even with a similar filename.
+      writeFileSync(join(root, 'arbuz.json'), '{"city":"Almaty","sourceStats":{"categories":149}}')
+      await collect(initial, 2000).result
+      const original = readFileSync(manualArbuzOutput(initial, false, true))
+      const snapshot = SourceFileSchema.parse(JSON.parse(original.toString()))
+      const hash = String(snapshot.sourceStats.scopeSha256)
+      const accepted = join(root, `accepted-${hash}.json`)
+      const promote = (directory: string, count: number) => {
+        openArbuzSzptBaseline(root, directory, hash)(manualArbuzOutput(directory, false, true), {
+          ...snapshot, products: snapshot.products.slice(0, count),
+          sourceStats: { ...snapshot.sourceStats, duplicates: Number(snapshot.sourceStats.available) - count },
+        })
+      }
+      expect(readFileSync(accepted)).toEqual(original)
+
+      const dropped = folder()
+      await expect(collect(dropped, 1799).result).rejects.toThrow(/drop above 10%/)
+      expect(existsSync(manualArbuzOutput(dropped, false, true))).toBe(false)
+      expect(existsSync(join(dropped, 'arbuz.partial.json'))).toBe(true)
+      expect(readFileSync(accepted)).toEqual(original)
+      expect(readFileSync(manualArbuzOutput(initial, false, true))).toEqual(original)
+      const retry = collect(dropped, 1799, true)
+      await expect(retry.result).rejects.toThrow(/drop above 10%/)
+      expect(retry.create).not.toHaveBeenCalled()
+
+      const equal = folder()
+      promote(equal, 1800)
+      const updated = readFileSync(manualArbuzOutput(equal, false, true))
+      expect(readFileSync(accepted)).toEqual(updated)
+      expect(JSON.parse(updated.toString()).products).toHaveLength(1800)
+      const next = folder()
+      promote(next, 1620)
+      expect(readFileSync(accepted)).toEqual(readFileSync(manualArbuzOutput(next, false, true)))
+
+      for (const incompatible of [
+        { ...snapshot, city: 'Shymkent' },
+        { ...snapshot, sourceStats: { ...snapshot.sourceStats, scopeMode: 'legacy' } },
+        { ...snapshot, sourceStats: { ...snapshot.sourceStats, scopeSha256: 'c'.repeat(64) } },
+      ]) {
+        const bytes = JSON.stringify(incompatible)
+        writeFileSync(accepted, bytes)
+        const attempt = collect(folder(), 2000)
+        await expect(attempt.result).rejects.toThrow(/incompatible accepted SZPT baseline/)
+        expect(attempt.create).not.toHaveBeenCalled()
+        expect(readFileSync(accepted, 'utf8')).toBe(bytes)
+      }
+      writeFileSync(accepted, '{')
+      const corrupt = collect(folder(), 2000)
+      await expect(corrupt.result).rejects.toThrow(/corrupt/)
+      expect(corrupt.create).not.toHaveBeenCalled()
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }, 40000)
+
+  it('shares the directory flock across processes and verifies the inherited descriptor', () => {
+    const baselineDir = newBaseline()
+    const testCode = [
+      "import { requireArbuzBaselineLock } from './src/scrape/stores/arbuz/baseline.ts'",
+      'if (requireArbuzBaselineLock(process.argv[1], process.argv[2]) !== process.argv[1]) process.exit(1)',
+    ].join(';')
+    try {
+      const lock = spawnSync('bash', ['-c', [
+        'exec {lock_fd}<"$1" || exit',
+        'flock -n "$lock_fd" || exit',
+        'flock -n "$1" true && exit 31',
+        '"$2" --import tsx --input-type=module -e "$3" "$1" "$lock_fd"',
+      ].join('\n'), 'baseline-lock-test', baselineDir, process.execPath, testCode], { encoding: 'utf8' })
+      expect(lock.stderr).toBe('')
+      expect(lock.status).toBe(0)
+    } finally { rmSync(baselineDir, { recursive: true, force: true }) }
+  })
 
   it('refuses low volumes and a legacy checkpoint even when its leaves happen to match', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'arbuz-szpt-run-test-'))
     const old = mkdtempSync(join(tmpdir(), 'arbuz-szpt-run-test-'))
+    const baselineDir = newBaseline()
     const signal = new AbortController().signal
     try {
       openArbuzCheckpoint(old, ARBUZ_SZPT_SCOPE, head, false)
@@ -597,14 +695,15 @@ describe('Arbuz SZPT candidate', () => {
       const budgets = manualArbuzBudgets(['150','30','20'], false, true)
       const create = vi.fn(() => provider)
       await expect(collectManualArbuz(create, old, budgets, signal, log, fakeClock(),
-        { head, resume: true, szpt: true })).rejects.toThrow(/scope/)
+        { head, resume: true, szpt: true, baselineDir })).rejects.toThrow(/scope/)
       expect(create).not.toHaveBeenCalled()
       await expect(collectManualArbuz(create, folder, budgets, signal, log, fakeClock(),
-        { head, resume: false, szpt: true })).rejects.toThrow(/below minimum/)
+        { head, resume: false, szpt: true, baselineDir })).rejects.toThrow(/below minimum/)
       expect(existsSync(manualArbuzOutput(folder, false, true))).toBe(false)
     } finally {
       rmSync(folder, { recursive: true, force: true })
       rmSync(old, { recursive: true, force: true })
+      rmSync(baselineDir, { recursive: true, force: true })
     }
   })
 
@@ -613,6 +712,6 @@ describe('Arbuz SZPT candidate', () => {
       env: { PATH: process.env.PATH, ARBUZ_APPROVED: 'true' }, encoding: 'utf8',
     })
     expect(cli.status).toBe(2)
-    expect(cli.stderr).toMatch(/AWAITING_OWNER_SCOPE_CITY_LIVE|isolated manual runner/)
+    expect(cli.stderr).toMatch(/AWAITING_OWNER_SCOPE_LIVE|isolated manual runner/)
   })
 })

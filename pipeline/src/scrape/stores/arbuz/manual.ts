@@ -4,6 +4,7 @@ import { REPO_ROOT } from '../../../paths.js'
 import { readSourceFile } from '../../../source-file.js'
 import { acceptScrape } from '../../accept.js'
 import type { RunOptions } from '../../core/store.js'
+import { openArbuzSzptBaseline } from './baseline.js'
 import { openArbuzCheckpoint } from './checkpoint.js'
 import { ARBUZ_LIMITS, isArbuzAccessFailure, runArbuz } from './index.js'
 import { ARBUZ_FULL_SCOPE } from './scope.inventory.js'
@@ -51,16 +52,13 @@ export function manualArbuzOutput(raw: string | undefined, resume = false, szpt 
 export async function collectManualArbuz(
   create: Parameters<typeof runArbuz>[0], directory: string | undefined,
   budgets: ReturnType<typeof manualArbuzBudgets>, signal: AbortSignal, log: (message: string) => void,
-  clock?: RunOptions['clock'], options?: { head: string; resume: boolean; szpt?: boolean },
+  clock?: RunOptions['clock'], options?: { head: string; resume: boolean; szpt?: boolean; baselineDir?: string },
 ) {
   if (!options || !/^[0-9a-f]{40}$/.test(options.head)) throw new Error('Arbuz: exact HEAD is required')
   const scope = options.szpt ? ARBUZ_SZPT_SCOPE : ARBUZ_FULL_SCOPE
   const out = manualArbuzOutput(directory, options.resume, options.szpt)
   const checkpoint = openArbuzCheckpoint(directory!, scope, options.head, options.resume,
     options.szpt ? ARBUZ_SZPT_IDENTITY : undefined)
-  const assertCoverage = options.szpt
-    ? (file: ReturnType<typeof checkpoint.assemble>) => assertArbuzSzptCoverage(file, checkpoint.scopeSha256)
-    : (file: ReturnType<typeof checkpoint.assemble>) => assertArbuzCoverage(file, scope, true, true)
   const started = performance.now()
   const pending = checkpoint.unfinished()
   const report = (status: 'PASS' | 'FAIL', products: number) => log(
@@ -71,7 +69,12 @@ export async function collectManualArbuz(
     if (checkpoint.blocked) throw new Error('Arbuz: checkpoint has an unresolved source access refusal; resume stopped before network')
     if (checkpoint.retryAt > (clock?.now() ?? Date.now())) throw new Error('Arbuz: source Retry-After is still active')
     if (options.resume && lstatSync(out + '.tmp', { throwIfNoEntry: false })) unlinkSync(out + '.tmp')
-    if (options.szpt && lstatSync(out, { throwIfNoEntry: false })) assertCoverage(readSourceFile(out))
+    if (options.szpt && lstatSync(out, { throwIfNoEntry: false })) {
+      assertArbuzSzptCoverage(readSourceFile(out), checkpoint.scopeSha256)
+    }
+    const acceptSzpt = options.szpt
+      ? openArbuzSzptBaseline(options.baselineDir, directory!, checkpoint.scopeSha256)
+      : undefined
     if (pending.length > budgets.maxRequests) throw new Error('Arbuz: request budget cannot cover pending category seeds')
     if (pending.length) {
       const file = await runArbuz(create, tree => {
@@ -93,8 +96,9 @@ export async function collectManualArbuz(
     }
     signal.throwIfAborted()
     const file = checkpoint.assemble()
+    if (acceptSzpt) acceptSzpt(out, file)
+    else acceptScrape(out, file, accepted => assertArbuzCoverage(accepted, scope, true, true))
     checkpoint.removePartial()
-    acceptScrape(out, file, assertCoverage)
     report('PASS', file.products.length)
   } catch (error) {
     if (isArbuzAccessFailure(error)) checkpoint.stopAccess()

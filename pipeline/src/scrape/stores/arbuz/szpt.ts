@@ -32,7 +32,7 @@ const ownerApproval = (): Approval | undefined => undefined
 export function assertArbuzSzptLiveApproved(): void {
   const approval = ownerApproval()
   if (!approval?.live || approval.city !== ARBUZ_SZPT_CITY || approval.identity !== ARBUZ_SZPT_IDENTITY) {
-    throw new Error('Arbuz: AWAITING_OWNER_SCOPE_CITY_LIVE')
+    throw new Error('Arbuz: AWAITING_OWNER_SCOPE_LIVE')
   }
 }
 
@@ -132,7 +132,7 @@ export function assertArbuzSzptCoverage(file: SourceFile, identityHash: string):
 }
 
 export function assertArbuzSzptPublication(file: SourceFile, verifiedSlugs: ReadonlySet<string>): void {
-  if (file.city !== 'Shymkent') throw new Error('Arbuz: Shymkent price origin is unverified')
+  if (file.city !== ARBUZ_SZPT_CITY) throw new Error('Arbuz: unexpected price origin for the Almaty storefront')
   const required = new Set(ARBUZ_SZPT_SCOPE.flatMap(({ slugs }) => [...slugs]))
   if ([...required].some(slug => !verifiedSlugs.has(slug))) {
     throw new Error('Arbuz: actual publication slug coverage is unverified')
