@@ -349,6 +349,22 @@ describe('Arbuz PART_04', () => {
     } finally { rmSync(folder, { force: true, recursive: true }) }
   }, 20000)
 
+  it('records a single category HTTP 404 and finishes the next category without accepting the first one', async () => {
+    const [first, second] = ARBUZ_FULL_SCOPE
+    if (!first || !second) throw new Error('missing fixture categories')
+    const provider = context((id, page) => frame(id, page, 1, [item(id)]), nodes)
+    provider.fetch.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    const failure = vi.fn(), complete = vi.fn()
+    const file = await runArbuz(() => provider, [first, second], {
+      limits, manual: { failure, complete, log: vi.fn() },
+    }, { env: {}, clock: fakeClock(), log: vi.fn() })
+    expect(failure).toHaveBeenCalledExactlyOnceWith({ id: first.id, page: 1, kind: 'local', status: 404 })
+    expect(complete).toHaveBeenCalledOnce()
+    expect(complete.mock.calls[0]![0].id).toBe(second.id)
+    expect(provider.fetch).toHaveBeenCalledTimes(2)
+    expect(() => assertArbuzCoverage(file, [first, second], true)).toThrow()
+  })
+
   it('retains 76 fully committed categories after request 400 receives 401 and refuses to hop sessions', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
     const positions = new Map(ARBUZ_FULL_SCOPE.map(({ id }, i) => [id, i]))

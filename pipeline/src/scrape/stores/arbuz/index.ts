@@ -71,6 +71,7 @@ function createArbuzModule(
       } catch (error) {
         if (!options.manual || signal.aborted) throw error
         const local = error instanceof ArbuzDuplicateProductError ||
+          (error instanceof HttpError && error.status === 404) ||
           (error instanceof ArbuzParseError && error.row !== undefined)
         const status = error instanceof HttpError ? error.status : error instanceof ArbuzAccessError ? error.responseStatus : undefined
         options.manual.failure({ id: task.category, page: task.page,
