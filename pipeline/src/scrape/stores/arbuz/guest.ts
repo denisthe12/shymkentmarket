@@ -1,5 +1,5 @@
 import { chromium, type Browser, type BrowserContext, type Route } from 'playwright'
-import { ArbuzAccessError, arbuzCatalogUrl, type ArbuzGuestContext } from './transport.js'
+import { ArbuzAccessError, isArbuzCatalogUrl, type ArbuzGuestContext } from './transport.js'
 
 const ORIGIN = 'https://arbuz.kz'
 const STOREFRONT = '/ru/almaty/catalog/cat/19986-moloko_slivki'
@@ -229,10 +229,7 @@ ArbuzGuestContext & { catalogueHtml(): string; stats(): ArbuzGuestStats } {
     },
     async fetch(input, init) {
       if (!context || !html || closing) throw new Error('Arbuz: guest context unavailable')
-      const url = typeof input === 'string' ? URL.parse(input) : null
-      const prefix = '/api/v1/shop/catalog/'
-      if (!url || url.origin !== ORIGIN || !url.pathname.startsWith(prefix) || init?.method !== 'GET' ||
-          url.href !== arbuzCatalogUrl(url.pathname.slice(prefix.length), Number(url.searchParams.get('page') ?? '1'))) {
+      if (typeof input !== 'string' || !isArbuzCatalogUrl(input) || init?.method !== 'GET') {
         throw new Error('Arbuz: browser request outside catalogue policy')
       }
       if (stats.catalogRequests >= maxCatalogRequests) throw new Error('Arbuz: catalogue request budget exhausted')
@@ -242,7 +239,7 @@ ArbuzGuestContext & { catalogueHtml(): string; stats(): ArbuzGuestStats } {
       try {
         stats.catalogRequests++
         stats.catalogStartOffsetsMs.push(Math.floor(performance.now() - navigation))
-        const result = await context.request.get(url.href, {
+        const result = await context.request.get(input, {
           headers: { accept: 'application/json' }, maxRedirects: 0, maxRetries: 0, timeout: TIMEOUT,
         })
         try {

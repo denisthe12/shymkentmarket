@@ -1,6 +1,24 @@
 import { describe, expect, it, vi } from 'vitest'
-import { arbuzCatalogUrl, readArbuzCatalogPage, withArbuzSession } from '../src/scrape/stores/arbuz/transport.js'
+import { arbuzCatalogUrl, isArbuzCatalogUrl, readArbuzCatalogPage, withArbuzSession } from '../src/scrape/stores/arbuz/transport.js'
 import { createHttpClient, Limiter, runStore, type Clock, type StoreModule } from '../src/scrape/core/index.js'
+
+
+it('uses only the public canonical route for the confirmed discount root and two children', () => {
+  const root = 'https://arbuz.kz/api/v1/shop/discounts'
+  for (const [id, expected] of [
+    ['225443', root + '?page=2&limit=40'],
+    ['224710', root + '/224710?page=2&limit=40'],
+    ['225504', root + '/225504?page=2&limit=40'],
+  ] as const) {
+    expect(arbuzCatalogUrl(id, 2)).toBe(expected)
+    expect(isArbuzCatalogUrl(expected)).toBe(true)
+    expect(isArbuzCatalogUrl(expected + '&where%5Bavailable%5D%5Be%5D=0')).toBe(false)
+    expect(isArbuzCatalogUrl('https://arbuz.kz/api/v1/shop/catalog/' + id + '?limit=40')).toBe(false)
+  }
+  expect(isArbuzCatalogUrl(root + '/19986?limit=40')).toBe(false)
+  expect(isArbuzCatalogUrl(root + '/225443?limit=40')).toBe(false)
+  expect(isArbuzCatalogUrl(root.replace('arbuz.kz', 'example.test') + '?limit=40')).toBe(false)
+})
 
 const path = ['Синтетический каталог']
 const category = '19986'

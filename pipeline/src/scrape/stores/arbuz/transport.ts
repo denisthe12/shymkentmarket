@@ -4,6 +4,9 @@ import { parseArbuzCatalogPage } from './parse.js'
 
 const origin = 'https://arbuz.kz'
 const catalog = '/api/v1/shop/catalog/'
+const discounts = '/api/v1/shop/discounts'
+const discountRoot = '225443'
+const discountChildren = new Set(['224710', '225504'])
 
 /** A provider owns bounded cleanup. Its setup, fetch and body reads must honor AbortSignal. */
 export interface ArbuzGuestContext {
@@ -36,22 +39,34 @@ export function arbuzCatalogUrl(category: string, page: number): string {
     throw new HttpPolicyError('Arbuz: invalid catalog category')
   }
   if (!Number.isSafeInteger(page) || page < 1) throw new HttpPolicyError('Arbuz: invalid catalog page')
-  const url = new URL(catalog + category, origin)
+  const isDiscount = category === discountRoot || discountChildren.has(category)
+  const path = category === discountRoot ? discounts :
+    isDiscount ? discounts + '/' + category : catalog + category
+  const url = new URL(path, origin)
   if (page > 1) url.searchParams.set('page', String(page))
-  url.searchParams.set('where[available][e]', '0')
+  if (!isDiscount) url.searchParams.set('where[available][e]', '0')
   url.searchParams.set('limit', '40')
   return url.href
+}
+
+export function isArbuzCatalogUrl(input: string): boolean {
+  const url = URL.parse(input)
+  if (!url || url.origin !== origin) return false
+  const category = url.pathname === discounts ? discountRoot :
+    url.pathname.startsWith(discounts + '/') ? url.pathname.slice(discounts.length + 1) :
+    url.pathname.startsWith(catalog) ? url.pathname.slice(catalog.length) : ''
+  try {
+    return Boolean(category) && arbuzCatalogUrl(category, Number(url.searchParams.get('page') ?? '1')) === input
+  } catch {
+    return false
+  }
 }
 
 function allowCatalogGet(input: Parameters<typeof fetch>[0], init?: RequestInit): string {
   if (typeof input !== 'string' || (init?.method && init.method !== 'GET') || init?.body != null) {
     throw new HttpPolicyError('Arbuz: only catalog GET is allowed')
   }
-  const url = URL.parse(input)
-  if (!url || url.origin !== origin || !url.pathname.startsWith(catalog) ||
-      arbuzCatalogUrl(url.pathname.slice(catalog.length), Number(url.searchParams.get('page') ?? '1')) !== input) {
-    throw new HttpPolicyError('Arbuz: catalog URL outside policy')
-  }
+  if (!isArbuzCatalogUrl(input)) throw new HttpPolicyError('Arbuz: catalog URL outside policy')
   return input
 }
 

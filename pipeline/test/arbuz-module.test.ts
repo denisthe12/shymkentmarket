@@ -55,7 +55,8 @@ function context(build: (id: string, page: number) => unknown | Promise<unknown>
     catalogueHtml: () => html(nodes),
     fetch: vi.fn<typeof fetch>(async input => {
       const url = new URL(String(input))
-      return Response.json(await build(url.pathname.split('/').at(-1)!, Number(url.searchParams.get('page') ?? 1)))
+      const id = url.pathname.endsWith('/shop/discounts') ? '225443' : url.pathname.split('/').at(-1)!
+      return Response.json(await build(id, Number(url.searchParams.get('page') ?? 1)))
     }),
   }
 }
