@@ -23,6 +23,17 @@ describe('units', () => {
     ['Сыр 5gold 200 г', { weightGrams: 200 }],
     ['Печенье 300g', { weightGrams: 300 }],
   ])('%s', (name, size) => expect(extractSize(name)).toEqual(size))
+  it.each([
+    ['Чай Ahmad черный classic листовой 25*2гр 50гр коробка Россия', 50],
+    ['Крупа Salus перловая 5*80гр 400гр коробка Казахстан', 400],
+    ['Сахар Beta кристаллический в стиках 200*5гр 1000гр Казахстан', 1000],
+    ['Чай Липтон 25*1,5гр 37,5гр', 38],
+    ['Чай Липтон 25*2.25гр 56.25гр', 56],
+    ['Чай Липтон 100*1.7гр 170гр', 170],
+    ['Пшено Увелка 5*80 гр', 80],
+    ['Творог Растишка 6*45 гр', 45],
+    ['Крупа 5*80гр 500гр', 80],
+  ])('multipack total: %s', (name, weightGrams) => expect(extractSize(name).weightGrams).toBe(weightGrams))
   it('never yields a zero size after integer normalization', () => {
     expect(extractSize('Сахар порционный 0.3 г 10 шт')).not.toHaveProperty('weightGrams')
     expect(extractSize('Сироп 0.4 мл')).not.toHaveProperty('volumeMl')

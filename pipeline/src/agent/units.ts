@@ -15,11 +15,14 @@ export function extractSize(name: string): Size {
   const ml = t.match(/(\d+(?:\.\d+)?)\s*(?:мл|ml)(?![а-яa-z])/)
   const kg = t.match(/(\d+(?:\.\d+)?)\s*(?:кг|kg)(?![а-яa-z])/)
   const g = t.match(/(\d+(?:\.\d+)?)\s*(?:г|гр|g)(?![а-яa-z])/)
+  // «N*M гр K гр»: если K ≈ N*M, K — явный общий вес мультипака
+  const mt = t.match(/(\d+)\s*[xх×*]\s*(\d+(?:\.\d+)?)\s*(?:г|гр|g)(?![а-яa-z])\s*(\d+(?:\.\d+)?)\s*(?:г|гр|g)(?![а-яa-z])/)
+  const multiTotal = mt && Math.abs(num(mt[3]!) - parseInt(mt[1]!, 10) * num(mt[2]!)) <= Math.max(0.02 * parseInt(mt[1]!, 10) * num(mt[2]!), 1) ? num(mt[3]!) : undefined
   const pcs = t.match(/(\d+)\s*(?:шт|штук)/)
   if (ml) size.volumeMl = Math.round(num(ml[1]!))
   else if (l && num(l[1]!) > 0 && num(l[1]!) < 50) size.volumeMl = Math.round(num(l[1]!) * 1000)
   if (kg && num(kg[1]!) > 0 && num(kg[1]!) < 50) size.weightGrams = Math.round(num(kg[1]!) * 1000)
-  else if (g && !size.volumeMl) size.weightGrams = Math.round(num(g[1]!))
+  else if (g && !size.volumeMl) size.weightGrams = Math.round(multiTotal ?? num(g[1]!))
   if (pcs && !size.packageCount) size.packageCount = parseInt(pcs[1]!, 10)
   // после целочисленной нормализации размер <= 0 (напр. 0.3 г → 0) не публикуем
   for (const k of ['volumeMl', 'weightGrams', 'packageCount'] as const) if (size[k] !== undefined && !(size[k]! > 0)) delete size[k]
