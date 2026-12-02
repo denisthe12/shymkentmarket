@@ -8,7 +8,13 @@ import { ArbuzParseError } from './parse.js'
 import { ArbuzAccessError, readArbuzCatalogPage, withArbuzSession, type ArbuzGuestContext } from './transport.js'
 
 type Task = { category: string; page: number }
-type Progress = { page: number; count: number; last: number; ids: Set<string> }
+type Progress = { page: number; count: number; last: number; ids: Map<string, number> }
+class ArbuzDuplicateProductError extends Error {
+  constructor(id: string, firstPage: number) {
+    super(`Arbuz: repeated product in category (id=${/^\d{1,16}$/.test(id) ? id : '[redacted]'}, firstPage=${firstPage})`)
+  }
+}
+
 export type ArbuzCompletedCategory = {
   id: string; seen: number; total: number; pages: number; attempts: number; products: SourceProduct[]
 }
@@ -64,7 +70,8 @@ function createArbuzModule(
         return await handlePage(task, http)
       } catch (error) {
         if (!options.manual || signal.aborted) throw error
-        const local = error instanceof ArbuzParseError && error.row !== undefined
+        const local = error instanceof ArbuzDuplicateProductError ||
+          (error instanceof ArbuzParseError && error.row !== undefined)
         const status = error instanceof HttpError ? error.status : error instanceof ArbuzAccessError ? error.responseStatus : undefined
         options.manual.failure({ id: task.category, page: task.page,
           kind: local ? 'local' : isArbuzAccessFailure(error) ? 'access' : 'global',
@@ -110,15 +117,16 @@ function createArbuzModule(
     if (!hasMore && typeof next === 'number' && next !== 0 && next !== current) {
       throw new Error('Arbuz: unexpected next on final page')
     }
-    const state = progress.get(category.id) ?? { page: 0, count, last, ids: new Set<string>() }
+    const state = progress.get(category.id) ?? { page: 0, count, last, ids: new Map<string, number>() }
     if (state.page + 1 !== current || state.count !== count || state.last !== last) {
       throw new Error('Arbuz: unstable catalogue pagination')
     }
     const products = []
     for (const row of result.rows) {
       const id = row.kind === 'product' ? row.product.sourceProductId : row.sourceProductId
-      if (state.ids.has(id)) throw new Error('Arbuz: repeated product in category')
-      state.ids.add(id)
+      const firstPage = state.ids.get(id)
+      if (firstPage !== undefined) throw new ArbuzDuplicateProductError(id, firstPage)
+      state.ids.set(id, current)
       if (row.kind === 'product') products.push(resolveArbuzProductPath(row.product, category, tree))
     }
     state.page = current

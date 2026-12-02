@@ -7,6 +7,8 @@ import type { ArbuzCategoryFailure, ArbuzCompletedCategory } from './index.js'
 import type { ArbuzScopeEntry } from './scope.js'
 
 const VERSION = 1
+// FIX_02 used the same normalization, ordered scope and v1 record format.
+const COMPATIBLE_V1_ORIGIN = 'a3792f7bfbf593f1eb954049a6a441d667315f3e'
 const integer = z.number().int().nonnegative()
 const digest = (bytes: string) => createHash('sha256').update(bytes).digest('hex')
 const sha = z.string().regex(/^[a-f0-9]{64}$/)
@@ -80,14 +82,15 @@ export function openArbuzCheckpoint(
   const manifest = previous ? read(folder, 'manifest.json', Manifest) : Manifest.parse({
     version: VERSION, head, scope: plan, scopeSha256, createdAt: new Date().toISOString(),
   })
-  if (!manifest || manifest.head !== head || manifest.scopeSha256 !== scopeSha256 ||
+  if (!manifest || (manifest.head !== head && manifest.head !== COMPATIBLE_V1_ORIGIN) || manifest.scopeSha256 !== scopeSha256 ||
       digest(JSON.stringify(manifest.scope)) !== scopeSha256) {
     throw new Error('Arbuz: checkpoint HEAD or ordered scope mismatch')
   }
   if (!previous) atomicJson(folder, 'manifest.json', manifest)
 
+  const originHead = manifest.head
   const record = z.strictObject({
-    version: z.literal(VERSION), scopeSha256: z.literal(scopeSha256), head: z.literal(head),
+    version: z.literal(VERSION), scopeSha256: z.literal(scopeSha256), head: z.literal(originHead),
     status: z.literal('complete'), sha256: sha, category: Completed,
   })
   const completed = new Map<string, z.infer<typeof Completed>>()
@@ -165,7 +168,7 @@ export function openArbuzCheckpoint(
     }
     timestamps.sort()
     Object.assign(stats, { requests, retries: requests - pages, tasks: pages, available,
-      duplicates: available - products.size, scopeSha256, captureStartedAt: timestamps[0] ?? manifest!.createdAt })
+      duplicates: available - products.size, scopeSha256, checkpointOriginHead: originHead, captureStartedAt: timestamps[0] ?? manifest!.createdAt })
     return { storeCode: 'ARBUZ', city: 'Almaty', capturedAt: timestamps.at(-1) ?? manifest!.createdAt,
       errorCount: scope.length - completed.size, sourceStats: stats, products: [...products.values()] }
   }
@@ -186,7 +189,7 @@ export function openArbuzCheckpoint(
       if (!entry || completed.has(category.id)) throw new Error('Arbuz: unexpected checkpoint completion')
       const data = Completed.parse({ ...category, capturedAt: new Date().toISOString() })
       validate(entry, data)
-      atomicJson(folder, categoryName(entry.id), { version: VERSION, head, scopeSha256,
+      atomicJson(folder, categoryName(entry.id), { version: VERSION, head: originHead, scopeSha256,
         status: 'complete', category: data, sha256: digest(JSON.stringify(data)) })
       completed.set(entry.id, data)
       failures.delete(entry.id)

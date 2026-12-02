@@ -321,6 +321,34 @@ describe('Arbuz PART_04', () => {
     } finally { rmSync(folder, { force: true, recursive: true }) }
   }, 20000)
 
+  it('continues after a repeated SKU, and resumes the failed category from page 1 across FIX_02 checkout', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
+    const prior = 'a3792f7bfbf593f1eb954049a6a441d667315f3e'
+    const first = ARBUZ_FULL_SCOPE[0]!
+    const budgets = manualArbuzBudgets(['1000', '100', '90'])
+    const signal = new AbortController().signal
+    const log = vi.fn()
+    try {
+      const duplicate = context((id, page) => {
+        if (id !== first.id) return frame(id, page, 1, [item(id)])
+        return frame(id, page, 41, page === 1 ? [item('1234'), ...rows(39)] : [item('1234')])
+      }, nodes)
+      await expect(collectManualArbuz(() => duplicate, folder, budgets, signal, log, fakeClock(),
+        { head: prior, resume: false })).rejects.toThrow()
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('id=1234, firstPage=1'))
+      expect(read(join(folder, 'checkpoint/status.json')).failed)
+        .toMatchObject([{ id: first.id, page: 2, kind: 'local' }])
+      expect(read(join(folder, 'checkpoint/status.json')).completed).toHaveLength(148)
+      expect(existsSync(join(folder, 'arbuz.json'))).toBe(false)
+      const fixed = context((id, page) => frame(id, page, 1, [item(id)]), nodes)
+      await collectManualArbuz(() => fixed, folder, budgets, signal, log, fakeClock(), resumed)
+      expect(fixed.fetch).toHaveBeenCalledOnce()
+      expect(String(fixed.fetch.mock.calls[0]![0])).toMatch(new RegExp('/' + first.id + '\\?'))
+      expect(read(join(folder, 'arbuz.json')).products).toHaveLength(149)
+      expect(read(join(folder, 'checkpoint/manifest.json')).head).toBe(prior)
+    } finally { rmSync(folder, { force: true, recursive: true }) }
+  }, 20000)
+
   it('retains 76 fully committed categories after request 400 receives 401 and refuses to hop sessions', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
     const positions = new Map(ARBUZ_FULL_SCOPE.map(({ id }, i) => [id, i]))
