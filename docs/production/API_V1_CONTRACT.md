@@ -1,5 +1,7 @@
 # Aktau Market API v1 — frozen reference contract
 
+> **INHERITED_REFERENCE — frozen v1.** The wire shape is retained in Shymkent. The brand, production origin and rollout statements below describe Aktau. Use the [local contract checks](../../contracts/README.md) from a Shymkent worktree.
+
 Source of truth: [contracts/openapi.yaml](../../contracts/openapi.yaml).
 Version: **1.0.0**, OpenAPI **3.1.0**. Production Part 02. Implemented by the Go API
 in production; the original NestJS reference is removed and replaced by recorded
@@ -28,11 +30,15 @@ UUID-shaped. No speculative fields or new search/voice text length limits.
 ProductCard: id/name/brand/category{slug,name}/imageUrl/attributes/minPrice/offers/
 snapshotAt. brand and imageUrl are nullable. Attributes hold string/number/boolean/
 null. Each offer has storeCode/storeName/price/oldPrice; oldPrice nullable;
-storeCode enum `DINA | DANA | FIX_PRICE | ANVAR`. Only usable in-stock positive-price
+storeCode is a string matching `^[A-Z][A-Z0-9_]{1,31}$`. Only usable in-stock positive-price
 offers are exposed, ordered price ASC; minPrice equals their minimum. snapshotAt
 is max usable offer snapshotAt (UTC ISO datetime), not request time. RawProduct
 fields and Offer.inStock are NOT part of v1. Images are nullable strings, without
 a newly invented URL validation requirement.
+
+Store code compatibility: store code values are no longer enumerated in the contract.
+`StoreCode` is a string matching `^[A-Z][A-Z0-9_]{1,31}$`, and a client must accept any
+code that matches this pattern rather than a fixed list of networks.
 
 ## Product queries
 

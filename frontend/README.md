@@ -3,6 +3,8 @@
 > Клон Aktau Market для Шымкента. Бренд, SEO-тексты, карта и блог переведены на Шымкент;
 > домены деплоя (`aktau.market`, `api.aktau.market`) пока прежние — см. «SEO» ниже.
 
+> **Aktau legacy/reference — NOT Shymkent operating instructions.** Ниже сохранены конфигурации и примеры Актау. Для локального запуска Shymkent Market на фикстурах используйте [общий onboarding](../docs/developer-onboarding.md#интерфейс-на-фикстурах).
+
 Единственный frontend проекта после Production Part 01. План — `../docs/context/08_NEXTJS_MIGRATION_PLAN.md` (COMPLETE).
 Все страницы перенесены, язык — в префиксе URL (`/ru`, `/kk`), данные приходят в HTML с сервера.
 

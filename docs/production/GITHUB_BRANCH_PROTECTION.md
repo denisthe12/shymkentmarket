@@ -1,33 +1,22 @@
-# GitHub branch protection — current state
+# Ветки и CI Gate в Shymkent Market
 
-## State on 2026-11-15 (checked through the GitHub API on 2026-11-11 and 2026-11-15)
+## Общая политика
 
-- `main` has **no branch protection**: `GET repos/kiratonine/AdilBaga/branches/main/protection`
-  returns 404.
-- Rulesets are unavailable: the repository is private (since 2026-11-06) on the free
-  plan, and the API answers 403 «Upgrade to GitHub Pro or make this repository public».
-- Consequence: GitHub does not block a merge into `main` with a red or missing CI,
-  without review, or a force push. Only team practice prevents it.
-- Actual flow: feature branch → PR → `main`. The `integrate/full-stack` branch is not
-  on the remote; recent PRs (#105–#109) target `main` directly.
-- CI (`.github/workflows/ci.yml`) runs on every PR and push: Contracts, Go Quality,
-  DB Schema, Frontend, Pipeline Quality, Security, PostgreSQL Integration, Ephemeral
-  Staging, and the aggregate **CI Gate** (`always()`, fails if any mandatory job failed,
-  was cancelled or skipped).
-- Team rule until protection exists: merge into `main` only when CI Gate is green on
-  the PR head; no force push to `main`; release SHAs come from exact-main CI
-  (`deploy/README.md`).
+Каждый участник ведёт задачу в отдельной ветке и открывает один PR в `main`. Исправления по review идут коммитами в той же ветке и из того же worktree. Удаление `main` и force-push запрещены. [Работа с веткой и worktree](../developer-onboarding.md#клон-и-рабочее-дерево).
 
-## Target protection (needs GitHub Pro/Team or a public repository)
+[CI workflow](../../.github/workflows/ci.yml) проверяет PR и push в `main`. Унаследованный фильтр также включает `integrate/full-stack`. **CI Gate** требует успеха Contracts, Go Quality, DB Schema, Frontend, Pipeline Quality, Security, PostgreSQL Integration и Ephemeral Staging. Сверяйте результаты с точным PR HEAD и актуальной базой.
 
-For `main`: require a PR, required check **CI Gate**, block force push and deletion,
-require conversation resolution when compatible with the team workflow. Review the
-bypass/admin policy separately so the owner is not locked out. Enable it only after
-a successful CI Gate run on the latest `main`.
+Codex может выполнить штатный merge после независимого review с вердиктом `APPROVED`, явного разрешения Owner и green CI на точном HEAD. Внешнее review в ChatGPT и одобрение в GitHub — отдельные события. Соблюдайте правила GitHub, действующие в момент merge.
 
-Dependabot proposes reviewed weekly updates, at most three open version-update PRs
-per ecosystem, no blind major grouping and no auto-merge. Security updates must stay
-visible.
+## Фактические правила GitHub
 
-History: the Part12 Phase A plan (2026-09) assumed a `integrate/full-stack` → release
-PR → `main` flow; it is not used now.
+**CONFIGURED** по read-only API на 19 ноября 2026. GitHub возвращал `protected: true` для `main`. [Активный ruleset](https://github.com/denisthe12/shymkentmarket/rules/27592978) применяется к default branch и содержит четыре правила:
+
+- Требуется PR. Разрешён только merge commit. GitHub требует 0 встроенных review approvals, независимое review выполняется по процессу команды.
+- Обязательный check — `CI Gate` от GitHub Actions. Включено требование актуального base.
+- Удаление и non-fast-forward для `main` запрещены.
+- Список bypass actors пуст.
+
+Ruleset обеспечивает технические ограничения. Legacy endpoint branch protection отдельно вернул `404 Branch not protected`. Это ответ о classic protection, а эффективные правила подтверждены через `rules/branches/main`. Проверяйте состояние заново перед merge. Настройки меняет Owner отдельным решением.
+
+Зелёный merge сам по себе не создаёт релиз. [Границы staging и production](STAGING_PLAN.md).
