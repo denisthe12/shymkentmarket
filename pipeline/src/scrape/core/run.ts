@@ -27,6 +27,7 @@ export async function runStore<T extends StoreTask, C>(module: StoreModule<T, C>
   const { concurrency, rps } = resolveStoreLimits(module.storeCode, module.limits, opts.env ?? process.env, log)
   const limiter = new Limiter({ concurrency, rps, clock })
   const http = createHttpClient({
+    ...opts.http,
     limiter,
     headers: module.headers,
     fetchImpl: opts.fetchImpl,

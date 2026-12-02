@@ -1,5 +1,5 @@
 import type { StoreCode } from '../../types.js'
-import type { HttpClient } from './http.js'
+import type { HttpClient, HttpClientOptions } from './http.js'
 import type { Clock } from './limiter.js'
 import type { StoreLimits } from './limits.js'
 
@@ -38,6 +38,7 @@ export interface StoreModule<T extends StoreTask, C = undefined> {
 export type RunOptions = {
   env?: Record<string, string | undefined>
   fetchImpl?: typeof fetch
+  http?: Pick<HttpClientOptions, 'strictRetryAfter' | 'redactErrors' | 'abortPending'>
   clock?: Clock
   random?: () => number
   now?: () => Date
