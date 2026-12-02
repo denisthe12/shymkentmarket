@@ -88,6 +88,37 @@ describe('findBarcodePairs', () => {
   })
 })
 
+describe('F-Mart barcodes', () => {
+  // F-Mart, как и Gramad, хранит штрихкод строкой в rawPayload.barcode
+  const fp = (id: string, name: string, barcode: unknown, weighted = false) => gp(id, name, barcode, weighted)
+  const findF = (products: SourceProduct[], idx = index) => findBarcodePairs(dict, 'FMART', products, idx, weighted)
+  it('pairs a product with a single matching card', () => {
+    const r = findF([fp('f1', 'Молоко 1 л', '4870000000011')])
+    expect(r.pairs).toEqual([{ id: 'FMART:f1', name: 'Молоко 1 л', barcode: '4870000000011', card: 'c_a' }])
+    expect(r.stats.barcodeAttached).toBe(1)
+  })
+  it('does not pair when the barcode leads to a Magnum card and a separate Gramad card', () => {
+    const idx = buildBarcodeIndex(dict, [
+      { ...magnum, products: [mp('m1', ['4870000000011'])] },
+      { ...magnum, storeCode: 'GRAMAD', products: [gp('g-old', 'Сок', '4870000000011')] },
+    ])
+    expect(idx.get('4870000000011')).toEqual(['c_a', 'c_taken'])
+    const r = findF([fp('f1', 'Молоко 1 л', '4870000000011')], idx)
+    expect(r.pairs).toEqual([])
+    expect(r.stats.barcodeAmbiguous).toBe(1)
+  })
+  it('keeps the internal prefix code out of the index and does not pair on it', () => {
+    const idx = buildBarcodeIndex(dict, [{ ...magnum, storeCode: 'FMART', products: [] }, { ...magnum, products: [mp('m1', ['2500100001528'])] }])
+    expect(idx.has('2500100001528')).toBe(false)
+    expect(findF([fp('f1', 'Молоко 1 л', '2500100001528')], idx).pairs).toEqual([])
+  })
+  it('rejects a weighted F-Mart product', () => {
+    const r = findF([fp('f1', 'Молоко 1 л', '4870000000011', true)])
+    expect(r.pairs).toEqual([])
+    expect(r.stats.barcodeRejectedWeight).toBe(1)
+  })
+})
+
 describe('applyBarcodePairs', () => {
   const pair = { id: 'GRAMAD:g1', name: 'Молоко 1 л', barcode: '4870000000011', card: 'c_a' }
   it('adds products[id] = card and leaves cards untouched', () => {
