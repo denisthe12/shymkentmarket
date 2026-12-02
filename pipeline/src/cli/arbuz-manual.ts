@@ -1,7 +1,6 @@
 import { requireArbuzBaselineLock } from '../scrape/stores/arbuz/baseline.js'
 import { createArbuzBrowserGuest } from '../scrape/stores/arbuz/guest.js'
 import { collectManualArbuz, manualArbuzBudgets } from '../scrape/stores/arbuz/manual.js'
-
 import { assertArbuzSzptLiveApproved } from '../scrape/stores/arbuz/szpt.js'
 
 const [mode, ...args] = process.argv.slice(2)
@@ -17,7 +16,13 @@ try {
   console.error((error as Error).message)
   process.exit(2)
 }
-if (mode === '--check-szpt') process.exit(0)
+if (mode === '--check-szpt') {
+  if (args.length) {
+    console.error('Arbuz: --check-szpt takes no arguments')
+    process.exit(2)
+  }
+  process.exit(0)
+}
 
 const cancelled = new AbortController()
 const interrupt = () => cancelled.abort(new Error('Arbuz: interrupted'))

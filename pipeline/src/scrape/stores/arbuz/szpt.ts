@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { SourceFileSchema, type SourceFile, type SourceProduct } from '../../../types.js'
 import { assertArbuzCoverage } from './scope.js'
@@ -26,13 +27,12 @@ export const ARBUZ_SZPT_IDENTITY = JSON.stringify({
   mode: 'arbuz-szpt', normalization: 1, city: ARBUZ_SZPT_CITY, plan: ARBUZ_SZPT_SCOPE,
 })
 
-type Approval = { city: typeof ARBUZ_SZPT_CITY; identity: string; live: boolean }
-const ownerApproval = (): Approval | undefined => undefined
+// Owner approved the exact Almaty SZPT plan from cd120249fd7e in B0.
+const APPROVED_SZPT_IDENTITY_SHA256 = 'be6223ba75d030ff0a63e2f7a12662d8e3a8f10bc599114714e884d62bdb7569'
 
-export function assertArbuzSzptLiveApproved(): void {
-  const approval = ownerApproval()
-  if (!approval?.live || approval.city !== ARBUZ_SZPT_CITY || approval.identity !== ARBUZ_SZPT_IDENTITY) {
-    throw new Error('Arbuz: AWAITING_OWNER_SCOPE_LIVE')
+export function assertArbuzSzptLiveApproved(identity = ARBUZ_SZPT_IDENTITY): void {
+  if (createHash('sha256').update(identity).digest('hex') !== APPROVED_SZPT_IDENTITY_SHA256) {
+    throw new Error('Arbuz: SZPT scope is outside the approved Almaty identity')
   }
 }
 

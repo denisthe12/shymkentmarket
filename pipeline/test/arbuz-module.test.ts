@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync, statSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, statSync, rmSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -16,7 +16,7 @@ import { openArbuzCheckpoint } from '../src/scrape/stores/arbuz/checkpoint.js'
 import { parseArbuzProduct } from '../src/scrape/stores/arbuz/parse.js'
 import {
   ARBUZ_SZPT_EXCLUDED, ARBUZ_SZPT_IDENTITY, ARBUZ_SZPT_SCOPE, assertArbuzSzptCoverage,
-  assertArbuzSzptDrift, assertArbuzSzptPublication, checkedArbuzSzptScope,
+  assertArbuzSzptDrift, assertArbuzSzptLiveApproved, assertArbuzSzptPublication, checkedArbuzSzptScope,
 } from '../src/scrape/stores/arbuz/szpt.js'
 import { SourceFileSchema } from '../src/types.js'
 
@@ -497,6 +497,43 @@ describe('Arbuz SZPT candidate', () => {
     expect(checkedArbuzSzptScope(ARBUZ_TREE_INVENTORY, log).unknownLeaves).toEqual([])
   })
 
+  it('approves the reviewed Almaty identity and rejects changes to the collection plan', () => {
+    expect(ARBUZ_SZPT_SCOPE.map(({ id, minimum }) => [id, minimum])).toEqual([
+      ['225178', 28], ['225176', 29], ['225177', 23], ['19986', 117], ['225446', 155],
+      ['20160', 171], ['225245', 65], ['20118', 38], ['225452', 24], ['19907', 41],
+      ['225173', 45], ['225175', 67], ['225174', 48], ['224399', 83], ['224398', 86],
+      ['225181', 108], ['225448', 30], ['224402', 174], ['225447', 109],
+    ])
+    expect(() => assertArbuzSzptLiveApproved()).not.toThrow()
+    const identity = JSON.parse(ARBUZ_SZPT_IDENTITY)
+    const [leaf, ...rest] = ARBUZ_SZPT_SCOPE
+    const plans = [
+      [second, first, ...rest.slice(1)],
+      [{ ...leaf, id: '999999' }, ...rest],
+      [{ ...leaf, path: ['Чужой путь'] }, ...rest],
+      [{ ...leaf, parentId: '999999' }, ...rest],
+      [{ ...leaf, minimum: first.minimum - 1 }, ...rest],
+      [{ ...leaf, slugs: ['oil'] }, ...rest],
+    ]
+    for (const changed of [
+      { ...identity, city: 'Shymkent' },
+      { ...identity, normalization: 2 },
+      { ...identity, mode: 'arbuz-full' },
+      ...plans.map(plan => ({ ...identity, plan })),
+    ]) {
+      expect(() => assertArbuzSzptLiveApproved(JSON.stringify(changed))).toThrow(/outside the approved Almaty identity/)
+    }
+  })
+
+  it.each([false, true])('enforces 150/30/20 as ceilings for an approved run (resume=%s)', resume => {
+    expect(manualArbuzBudgets(['150', '30', '20'], resume, true)).toEqual({
+      maxRequests: 150, maxPages: 30, minutes: 20,
+    })
+    for (const args of [['151', '30', '20'], ['150', '31', '20'], ['150', '30', '21']]) {
+      expect(() => manualArbuzBudgets(args, resume, true)).toThrow(/invalid/)
+    }
+  })
+
   it('blocks missing, moved, duplicate and newly non-leaf scope entries, and tolerates changes elsewhere', () => {
     const tree = ARBUZ_TREE_INVENTORY
     const removed = tree.filter(row => row.id !== first.id)
@@ -564,6 +601,9 @@ describe('Arbuz SZPT candidate', () => {
       const finish = context(supplied, nodes)
       await collectManualArbuz(() => finish, folder, budgets, signal, log, fakeClock(), { ...runOptions, resume: true })
       expect(finish.fetch.mock.calls.every(([url]) => String(url).includes('/' + first.id + '?'))).toBe(true)
+      const requests = [...firstRun.fetch.mock.calls, ...finish.fetch.mock.calls]
+        .map(([url]) => new URL(String(url)).pathname)
+      expect(requests.every(path => [...planned.keys()].some(id => path === '/api/v1/shop/catalog/' + id))).toBe(true)
       const file = SourceFileSchema.parse(JSON.parse(readFileSync(out, 'utf8')))
       expect(file.sourceStats).toMatchObject({ categories: 19, unavailable: 1, invalidKg: 1, excluded: 1, unknownLeafProducts: 1, duplicates: 1 })
       expect(file.products.find(product => product.sourceProductId === 'shared')).toMatchObject({
@@ -571,6 +611,7 @@ describe('Arbuz SZPT candidate', () => {
       })
       expect(file.products.find(product => product.sourceProductId === `${first.id}-1-5`)?.rawPayload.barcode).toBeNull()
       const hash = String(file.sourceStats.scopeSha256)
+      expect(hash).toBe('e80ccc1d425286908946036fadf8febde55c90d39eb9061be72603f4113640f7')
       expect(() => assertArbuzSzptCoverage(file, hash)).not.toThrow()
       expect(() => assertArbuzSzptCoverage({ ...file, products: [] }, hash)).toThrow()
       expect(() => assertArbuzSzptCoverage(file, 'wrong')).toThrow(/incompatible/)
@@ -707,11 +748,44 @@ describe('Arbuz SZPT candidate', () => {
     }
   })
 
-  it.each(['--manual-szpt', '--szpt-resume', '--check-szpt', '--manual-full'])('closes the operator entry point before network (%s)', mode => {
-    const cli = spawnSync(process.execPath, ['--import', 'tsx', resolve('src/cli/arbuz-manual.ts'), mode], {
-      env: { PATH: process.env.PATH, ARBUZ_APPROVED: 'true' }, encoding: 'utf8',
-    })
-    expect(cli.status).toBe(2)
-    expect(cli.stderr).toMatch(/AWAITING_OWNER_SCOPE_LIVE|isolated manual runner/)
-  })
+  it('preflights offline without output, and keeps all unapproved CLI routes closed', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'arbuz-cli-test-'))
+    try {
+      const invoke = (entry: string, args: string[], ci = '') => spawnSync(
+        process.execPath, ['--import', 'tsx', resolve('src/cli', entry), ...args], {
+          timeout: 6000,
+          env: {
+            PATH: process.env.PATH, CI: ci, HOME: folder, PLAYWRIGHT_BROWSERS_PATH: folder,
+            SOURCES_DIR: join(folder, 'arbuz-szpt-run-forbidden'), ARBUZ_APPROVED: 'true',
+          },
+          encoding: 'utf8',
+        },
+      )
+      const check = invoke('arbuz-manual.ts', ['--check-szpt'])
+      expect([check.status, check.stdout, check.stderr]).toEqual([0, '', ''])
+      const extra = invoke('arbuz-manual.ts', ['--check-szpt', '--force'])
+      expect(extra.status).toBe(2)
+      expect(extra.stderr).toMatch(/takes no arguments/)
+      for (const mode of ['--manual-szpt', '--szpt-resume', '--check-szpt']) {
+        const cli = invoke('arbuz-manual.ts', [mode], 'true')
+        expect(cli.status).toBe(2)
+        expect(cli.stderr).toMatch(/outside CI/)
+      }
+      for (const mode of ['--manual-full', '--full-resume']) {
+        const cli = invoke('arbuz-manual.ts', [mode])
+        expect(cli.status).toBe(2)
+        expect(cli.stderr).toMatch(/isolated manual runner/)
+      }
+      for (const mode of ['--manual-szpt', '--szpt-resume']) {
+        const cli = invoke('arbuz-manual.ts', [mode, '150', '30', '20'])
+        expect(cli.status).toBe(2)
+        expect(cli.stderr).toMatch(/baseline lock required/)
+      }
+      expect(invoke('arbuz-smoke.ts', ['--live']).status).toBe(2)
+      const scrape = invoke('scrape.ts', ['ARBUZ', '--accept-drop'])
+      expect(scrape.status).toBe(1)
+      expect(scrape.stderr).toMatch(/isolated manual Arbuz entry point/)
+      expect(readdirSync(folder)).toEqual([])
+    } finally { rmSync(folder, { recursive: true, force: true }) }
+  }, 30000)
 })

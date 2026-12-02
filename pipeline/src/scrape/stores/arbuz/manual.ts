@@ -12,7 +12,7 @@ import { assertArbuzCoverage, checkedArbuzFullScope } from './scope.js'
 import { ARBUZ_SZPT_IDENTITY, ARBUZ_SZPT_SCOPE, assertArbuzSzptCoverage, checkedArbuzSzptScope } from './szpt.js'
 
 export function manualArbuzBudgets(args: string[], resume = false, szpt = false) {
-  const ceilings = [2_000, 200, 120]
+  const ceilings = szpt ? [150, 30, 20] : [2_000, 200, 120]
   const floors = [resume ? 1 : (szpt ? ARBUZ_SZPT_SCOPE : ARBUZ_FULL_SCOPE).length, 1, 1]
   const names = ['request budget', 'pages per category', 'wall minutes']
   if (args.length !== names.length) throw new Error('Arbuz: expected request budget, pages per category and wall minutes')
