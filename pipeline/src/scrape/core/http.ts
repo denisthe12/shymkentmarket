@@ -15,13 +15,15 @@ export class HttpError extends Error {
   readonly url: string
   readonly status: number | null
   readonly attempts: number
+  readonly retryAt?: number
 
-  constructor(message: string, url: string, status: number | null, attempts: number, options?: { cause?: unknown }) {
+  constructor(message: string, url: string, status: number | null, attempts: number, options?: { cause?: unknown; retryAt?: number }) {
     super(message, options)
     this.name = 'HttpError'
     this.url = url
     this.status = status
     this.attempts = attempts
+    this.retryAt = options?.retryAt
   }
 }
 
@@ -38,6 +40,9 @@ export type HttpClientOptions = {
   headers?: Record<string, string>
   timeoutMs?: number
   retries?: number
+  /** Opt-in fixed retries for network errors and transient upstream HTTP errors. */
+  retryDelaysMs?: readonly number[]
+  recoverUnauthorized?: (signal: AbortSignal) => Promise<boolean>
   baseDelayMs?: number
   maxDelayMs?: number
   strictRetryAfter?: boolean
@@ -88,6 +93,8 @@ export function createHttpClient(opts: HttpClientOptions): HttpClient {
     baseDelayMs = 500,
     maxDelayMs = 30_000,
     strictRetryAfter = false,
+    retryDelaysMs,
+    recoverUnauthorized,
     redactErrors = false,
     abortPending = false,
     fetchImpl = fetch,
@@ -122,7 +129,7 @@ export function createHttpClient(opts: HttpClientOptions): HttpClient {
         if (!res.ok) {
           res.body?.cancel().catch(() => {})
           const retryAfter = res.headers.get('retry-after')
-          if (strictRetryAfter && (res.status === 429 || res.status === 503)) {
+          if (!retryDelaysMs && strictRetryAfter && (res.status === 429 || res.status === 503)) {
             const strictDelay = parseRetryAfter(retryAfter, clock.now()) ?? busyBackoff(attempt)
             if (strictDelay > maxDelayMs || attempt > retries) cooldownBlocked = true
             // Publish the pause before releasing this slot to a queued attempt.
@@ -149,9 +156,34 @@ export function createHttpClient(opts: HttpClientOptions): HttpClient {
     }, abortPending ? init?.signal ?? undefined : undefined)
 
   const request = async (url: string, init: RequestInit | undefined): Promise<{ status: number; body: string; attempts: number }> => {
+    let temporaryFailures = 0
     for (let attempt = 1; ; attempt++) {
       const r = await attemptOnce(url, init, attempt)
       if (r.kind === 'ok') return { status: r.status, body: r.body, attempts: attempt }
+
+      if (r.kind === 'status' && r.status === 401 && recoverUnauthorized && init?.signal &&
+          await recoverUnauthorized(init.signal)) continue
+
+      if (retryDelaysMs) {
+        const fallback = retryDelaysMs[temporaryFailures++]
+        const status = r.kind === 'status' ? r.status : null
+        if (status !== null) countStatus(status)
+        else if (r.kind === 'error' && r.timeout) stats.timeouts++
+        else stats.networkErrors++
+        const retryable = status === null || [408, 500, 502, 503, 504].includes(status)
+        const retryAfter = r.kind === 'status' ? parseRetryAfter(r.retryAfter, clock.now()) : null
+        const delay = Math.max(fallback ?? 0, retryAfter ?? 0)
+        if (!retryable || fallback === undefined || delay > maxDelayMs) {
+          const reason = status === null
+            ? (r.kind === 'error' && r.timeout ? 'timeout' : 'network error')
+            : `HTTP ${status}`
+          throw new HttpError(`${reason} after ${attempt} attempt(s)`, url, status, attempt,
+            retryable && retryAfter !== null ? { retryAt: Math.min(8_640_000_000_000_000, clock.now() + retryAfter) } : undefined)
+        }
+        limiter.pauseUntil(clock.now() + delay)
+        await clock.sleep(delay, abortPending ? init?.signal ?? undefined : undefined)
+        continue
+      }
 
       let retryAfterMs: number | null = null
       let serverBusy = false // 429/503: the pause applies to every request, not just this one

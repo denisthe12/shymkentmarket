@@ -55,6 +55,24 @@ const json = (body: unknown, init?: ResponseInit) => new Response(JSON.stringify
 const status = (code: number, headers?: Record<string, string>) => new Response('err', { status: code, headers })
 
 describe('createHttpClient', () => {
+  it.each([undefined, '90'])('uses 5/60 second retries and honours a longer Retry-After (%s)', async retryAfter => {
+    const { client, pauses, calls } = setup([
+      new Error('temporary network failure'), status(503, retryAfter ? { 'Retry-After': retryAfter } : undefined), json(1),
+    ], { retryDelaysMs: [5000, 60000], maxDelayMs: 120000 })
+    await expect(client.json(URL_)).resolves.toBe(1)
+    expect(pauses).toEqual([5000, retryAfter ? 90000 : 60000])
+    expect(calls).toHaveLength(3)
+    expect(client.stats()).toMatchObject({ requests: 3, retries: 2 })
+  })
+
+  it.each([401, 403, 429, 404, 503])('stops without an early retry on HTTP %s', async code => {
+    const { client, calls, pauses } = setup([status(code, { 'Retry-After': '121' })],
+      { retryDelaysMs: [5000, 60000], maxDelayMs: 120000 })
+    await expect(client.json(URL_)).rejects.toMatchObject({ status: code, attempts: 1 })
+    expect(calls).toHaveLength(1)
+    expect(pauses).toEqual([])
+  })
+
   it('returns parsed json and counts one request and bytes', async () => {
     const { client } = setup([new Response('{"name":"ёж"}')])
     await expect(client.json(URL_)).resolves.toEqual({ name: 'ёж' })

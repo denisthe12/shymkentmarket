@@ -5,8 +5,16 @@ umask 077
 
 expected=${1:-}
 shift || exit 2
+mode=--manual-full
+resume_dir=
+if [[ ${1:-} == --resume ]]; then
+  resume_dir=${2:-}
+  [[ -n $resume_dir ]] || exit 2
+  shift 2
+  mode=--manual-resume
+fi
 if [[ ! $expected =~ ^[0-9a-f]{40}$ || $# -gt 3 || -n ${CI:-} ]]; then
-  echo "Usage outside CI: bash scripts/arbuz-manual-run.sh <HEAD> [requests [pages/category [minutes]]]" >&2
+  echo "Usage outside CI: bash scripts/arbuz-manual-run.sh <HEAD> [--resume /absolute/run-dir] [requests [pages/category [minutes]]]" >&2
   exit 2
 fi
 requests=${1:-1000}
@@ -31,26 +39,47 @@ if [[ ! -r node_modules/tsx/dist/loader.mjs ]]; then
   exit 2
 fi
 run_parent=$(realpath -- "$HOME/tmp") || exit 2
-run_dir=$(mktemp -d -- "$run_parent/arbuz-full-run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX") || exit 2
-log="$run_dir/run.log"
+if [[ $mode == --manual-resume ]]; then
+  run_dir=$(realpath -e -- "$resume_dir") || exit 2
+  if [[ $run_dir != "$resume_dir" || ${run_dir%/*} != "$run_parent" ||
+        ${run_dir##*/} != arbuz-full-run-* || ! -d "$run_dir" || -L "$run_dir/checkpoint" ||
+        $(stat -c '%a:%u' -- "$run_dir") != "700:$(id -u)" ]]; then
+    echo "Arbuz: resume requires a private absolute run directory in $run_parent" >&2
+    exit 2
+  fi
+  if [[ ! -f "$run_dir/checkpoint/manifest.json" ]]; then
+    echo "Arbuz: this run has no resumable checkpoint" >&2
+    exit 2
+  fi
+else
+  run_dir=$(mktemp -d -- "$run_parent/arbuz-full-run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX") || exit 2
+fi
+exec {lock_fd}<"$run_dir" || exit 2
+flock -n "$lock_fd" || { echo "Arbuz: run directory is already locked" >&2; exit 2; }
 out="$run_dir/arbuz.json"
-meta="$run_dir/run-metadata.txt"
+if [[ $mode == --manual-resume ]]; then
+  meta=$(mktemp -- "$run_dir/resume-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX.metadata.txt") || exit 2
+  log="${meta%.metadata.txt}.log"
+else
+  meta="$run_dir/run-metadata.txt"
+  log="$run_dir/run.log"
+fi
 start=$(date -u +%FT%TZ) || exit 2
 printf 'Run directory %s\n' "$run_dir"
-printf 'head=%s\nstart_utc=%s\nrequests=%s\npages_per_category=%s\nwall_minutes=%s\nconcurrency=1\nrps=0.45\nretries=0\noutput=%s\nlog=%s\n' \
+printf 'head=%s\nstart_utc=%s\nrequests=%s\npages_per_category=%s\nwall_minutes=%s\nconcurrency=1\nrps=0.45\ntransient_retry_delays_s=5,60\nsession_recovery_max=1\noutput=%s\nlog=%s\n' \
   "$head_sha" "$start" "$requests" "$pages" "$minutes" "$out" "$log" >"$meta" || exit 2
 # Node handles terminal signals and closes its own Chromium context.
 # Keep the log consumer and this shell alive to record the scraper exit.
 trap ':' INT TERM
-env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 SOURCES_DIR="$run_dir" \
-  node --import tsx src/cli/arbuz-manual.ts --manual-full "$requests" "$pages" "$minutes" 2>&1 | tee -i -- "$log"
+env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 SOURCES_DIR="$run_dir" ARBUZ_RUN_HEAD="$head_sha" \
+  node --import tsx src/cli/arbuz-manual.ts "$mode" "$requests" "$pages" "$minutes" 2>&1 | tee -i -- "$log"
 statuses=("${PIPESTATUS[@]}")
 trap - INT TERM
 scraper_status=${statuses[0]}
 run_status=$scraper_status
 if (( run_status == 0 )); then
   if (( statuses[1] != 0 )) || [[ ! -f $out ]] ||
-     ! (cd -- "$run_dir" && sha256sum -- arbuz.json >arbuz.json.sha256); then
+     ! (cd -- "$run_dir" && sum=$(mktemp .arbuz-sha256.XXXXXXXX) && sha256sum -- arbuz.json >"$sum" && mv -fT -- "$sum" arbuz.json.sha256); then
     run_status=1
   fi
 fi

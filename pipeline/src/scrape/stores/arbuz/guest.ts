@@ -1,5 +1,5 @@
 import { chromium, type Browser, type BrowserContext, type Route } from 'playwright'
-import { arbuzCatalogUrl, type ArbuzGuestContext } from './transport.js'
+import { ArbuzAccessError, arbuzCatalogUrl, type ArbuzGuestContext } from './transport.js'
 
 const ORIGIN = 'https://arbuz.kz'
 const STOREFRONT = '/ru/almaty/catalog/cat/19986-moloko_slivki'
@@ -62,6 +62,7 @@ export type ArbuzGuestStats = {
   bootstrapRequests: number; catalogRequests: number; bootstrapMs: number
   bootstrapStop: string | null; catalogStatuses: number[]; catalogStartOffsetsMs: number[]
   redirects: RedirectDiagnostic[]
+  recoveryRequests?: number
   city: 'Almaty' | null; closed: boolean
 }
 
@@ -171,9 +172,58 @@ ArbuzGuestContext & { catalogueHtml(): string; stats(): ArbuzGuestStats } {
         stats.city = 'Almaty'
       } catch (error) {
         stats.bootstrapStop ??= signal.aborted ? 'cancelled' : browser ? 'setup failed' : 'browser launch failed'
+        if (stats.bootstrapStop === 'HTTP 401' || stats.bootstrapStop === 'HTTP 403') {
+          throw new ArbuzAccessError('authorization', Number(stats.bootstrapStop.slice(5)))
+        }
+        if (stats.bootstrapStop === 'HTTP 429') throw new ArbuzAccessError('rate-limit', 429)
+        if (stats.bootstrapStop === 'challenge' || stats.bootstrapStop === 'redirect-challenge') {
+          throw new ArbuzAccessError('challenge')
+        }
+        if (stats.bootstrapStop.startsWith('redirect-')) throw new ArbuzAccessError('unexpected-response')
         throw error
       } finally {
         stats.bootstrapMs = Math.round(performance.now() - started)
+        signal.removeEventListener('abort', abort)
+      }
+    },
+    async refresh(signal) {
+      if (!context || !html || closing || stats.recoveryRequests || stats.catalogRequests >= maxCatalogRequests) {
+        throw new ArbuzAccessError('authorization', 401)
+      }
+      const api = context.request
+      signal.throwIfAborted()
+      signal.addEventListener('abort', abort, { once: true })
+      try {
+        // Match the public client's same-session refresh and token hydration.
+        // Never fall back to creating a new identity when refresh is refused.
+        for (const { url, method } of [
+          { url: TOKEN + '/refresh', method: 'POST' },
+          { url: '/api/v1/auth/token?id=', method: 'GET' },
+        ]) {
+          signal.throwIfAborted()
+          stats.recoveryRequests = (stats.recoveryRequests ?? 0) + 1
+          const reply = await api.fetch(ORIGIN + url, {
+            method, ...(method === 'POST' ? { data: {} } : {}),
+            headers: { accept: 'application/json' }, maxRedirects: 0, maxRetries: 0, timeout: TIMEOUT,
+          })
+          try {
+            const status = reply.status()
+            const headers = reply.headers()
+            if (headers['cf-mitigated']?.toLowerCase() === 'challenge') throw new ArbuzAccessError('challenge', status)
+            if (status === 429) throw new ArbuzAccessError('rate-limit', status)
+            const json = headers['content-type']?.split(';')[0]?.trim().toLowerCase() === 'application/json'
+            if (!reply.ok() || !(json || (method === 'POST' && status === 204))) {
+              throw new ArbuzAccessError('authorization', status)
+            }
+          } finally {
+            await reply.dispose()
+          }
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof ArbuzAccessError) throw error
+        throw new ArbuzAccessError('authorization', 401)
+      } finally {
         signal.removeEventListener('abort', abort)
       }
     },

@@ -59,12 +59,13 @@ export function resolveArbuzProductPath(
   return { ...product, sourceCategoryPath: [...first.path] }
 }
 
-export function assertArbuzCoverage(file: SourceFile, scope: readonly ArbuzScopeEntry[], confirmed: boolean): void {
+export function assertArbuzCoverage(file: SourceFile, scope: readonly ArbuzScopeEntry[], confirmed: boolean, allowRetries = false): void {
   assertArbuzFullScope(confirmed)
+  const retries = file.sourceStats.retries
   if (!scope.length || new Set(scope.map(category => category.id)).size !== scope.length ||
       file.storeCode !== 'ARBUZ' || file.city !== 'Almaty' || file.errorCount !== 0 ||
       !file.products.length || file.sourceStats.categories !== scope.length || file.sourceStats.aborted !== false ||
-      file.sourceStats.recounted !== 0 || file.sourceStats.retries !== 0 || file.sourceStats.skipped !== 0) {
+      file.sourceStats.recounted !== 0 || typeof retries !== 'number' || !Number.isSafeInteger(retries) || retries < 0 || (!allowRetries && retries !== 0) || file.sourceStats.skipped !== 0) {
     throw new Error('Arbuz: incomplete catalogue coverage')
   }
   let available = 0
@@ -83,7 +84,7 @@ export function assertArbuzCoverage(file: SourceFile, scope: readonly ArbuzScope
     available += ready
     requests += pages
   }
-  if (file.sourceStats.requests !== requests || file.sourceStats.tasks !== requests ||
+  if (file.sourceStats.requests !== requests + retries || file.sourceStats.tasks !== requests ||
       file.sourceStats.available !== available || available < file.products.length ||
       file.sourceStats.duplicates !== available - file.products.length ||
       new Set(file.products.map(product => product.sourceProductId)).size !== file.products.length) {

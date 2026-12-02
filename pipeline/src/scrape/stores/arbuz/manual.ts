@@ -1,15 +1,16 @@
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstatSync, realpathSync, unlinkSync } from 'node:fs'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { REPO_ROOT } from '../../../paths.js'
 import { acceptScrape } from '../../accept.js'
 import type { RunOptions } from '../../core/store.js'
-import { ARBUZ_LIMITS, runArbuz } from './index.js'
+import { openArbuzCheckpoint } from './checkpoint.js'
+import { ARBUZ_LIMITS, isArbuzAccessFailure, runArbuz } from './index.js'
 import { ARBUZ_FULL_SCOPE } from './scope.inventory.js'
 import { assertArbuzCoverage, checkedArbuzFullScope } from './scope.js'
 
-export function manualArbuzBudgets(args: string[]) {
+export function manualArbuzBudgets(args: string[], resume = false) {
   const ceilings = [2_000, 200, 120]
-  const floors = [ARBUZ_FULL_SCOPE.length, 1, 1]
+  const floors = [resume ? 1 : ARBUZ_FULL_SCOPE.length, 1, 1]
   const names = ['request budget', 'pages per category', 'wall minutes']
   if (args.length !== names.length) throw new Error('Arbuz: expected request budget, pages per category and wall minutes')
   const [maxRequests, maxPages, minutes] = args.map((raw, i) => {
@@ -22,7 +23,7 @@ export function manualArbuzBudgets(args: string[]) {
   return { maxRequests, maxPages, minutes }
 }
 
-export function manualArbuzOutput(raw: string | undefined): string {
+export function manualArbuzOutput(raw: string | undefined, resume = false): string {
   if (!raw || !isAbsolute(raw) || !/^arbuz-full-run-[A-Za-z0-9.-]+$/.test(basename(raw))) {
     throw new Error('Arbuz: SOURCES_DIR must be an absolute isolated arbuz-full-run-* directory')
   }
@@ -36,7 +37,8 @@ export function manualArbuzOutput(raw: string | undefined): string {
   const path = join(folder, 'arbuz.json')
   for (const file of [path, path + '.tmp']) {
     const present = lstatSync(file, { throwIfNoEntry: false })
-    if (present && (!present.isFile() || present.nlink !== 1 || present.uid !== info.uid || file.endsWith('.tmp'))) {
+    if (present && (!present.isFile() || present.nlink !== 1 || present.uid !== info.uid ||
+        (file.endsWith('.tmp') && (!resume || (present.mode & 0o077) !== 0)))) {
       throw new Error('Arbuz: unsafe output or existing temporary file')
     }
   }
@@ -46,32 +48,49 @@ export function manualArbuzOutput(raw: string | undefined): string {
 export async function collectManualArbuz(
   create: Parameters<typeof runArbuz>[0], directory: string | undefined,
   budgets: ReturnType<typeof manualArbuzBudgets>, signal: AbortSignal, log: (message: string) => void,
-  clock?: RunOptions['clock'],
+  clock?: RunOptions['clock'], options?: { head: string; resume: boolean },
 ) {
-  const out = manualArbuzOutput(directory)
+  if (!options || !/^[0-9a-f]{40}$/.test(options.head)) throw new Error('Arbuz: exact HEAD is required')
+  const out = manualArbuzOutput(directory, options.resume)
+  const checkpoint = openArbuzCheckpoint(directory!, ARBUZ_FULL_SCOPE, options.head, options.resume)
   const started = performance.now()
-  let completed = 0
-  let errors = 'unknown'
-  let products = 0
+  const pending = checkpoint.unfinished()
+  const report = (status: 'PASS' | 'FAIL', products: number) => log(
+    `${status} categories=${checkpoint.status().completed.length}/${ARBUZ_FULL_SCOPE.length} ` +
+    `products=${products} elapsedMs=${Math.round(performance.now() - started)} output=${out}`,
+  )
   try {
-    const file = await runArbuz(create, checkedArbuzFullScope, {
-      ...budgets, limits: ARBUZ_LIMITS,
-      onCategory(phase, scope, position, total) {
-        if (phase === 'end') completed++
-        log(`[${position}/${total}] ${phase} ${scope.id} ${JSON.stringify(scope.path.join(' / '))}`)
-      },
-      onPage(page) {
-        log(`[${page.category}] page ${page.page}/${page.last} next=${page.next ?? 'none'} total=${page.count} ` +
-          `rows=${page.seen} available=${page.available} unique=${page.unique} requests=${page.requests} elapsedMs=${page.elapsedMs}`)
-      },
-    }, { signal, env: {}, log, clock })
-    errors = String(file.errorCount)
-    products = file.products.length
+    if (checkpoint.blocked) throw new Error('Arbuz: checkpoint has an unresolved source access refusal; resume stopped before network')
+    if (checkpoint.retryAt > (clock?.now() ?? Date.now())) throw new Error('Arbuz: source Retry-After is still active')
+    if (options.resume && lstatSync(out + '.tmp', { throwIfNoEntry: false })) unlinkSync(out + '.tmp')
+    if (pending.length > budgets.maxRequests) throw new Error('Arbuz: request budget cannot cover pending category seeds')
+    if (pending.length) {
+      const file = await runArbuz(create, tree => {
+        checkedArbuzFullScope(tree)
+        return pending
+      }, {
+        ...budgets, limits: ARBUZ_LIMITS,
+        manual: { complete: checkpoint.complete, failure: checkpoint.failure, log },
+        onCategory(phase, scope) {
+          const position = ARBUZ_FULL_SCOPE.findIndex(({ id }) => scope.id === id) + 1
+          log(`[${position}/${ARBUZ_FULL_SCOPE.length}] ${phase} ${scope.id} ${JSON.stringify(scope.path.join(' / '))}`)
+        },
+        onPage(page) {
+          log(`[${page.category}] page ${page.page}/${page.last} next=${page.next ?? 'none'} total=${page.count} ` +
+            `rows=${page.seen} available=${page.available} runUnique=${page.unique} requests=${page.requests} elapsedMs=${page.elapsedMs}`)
+        },
+      }, { signal, env: {}, log, clock })
+      if (file.errorCount) throw new Error('Arbuz: scrape stopped with a failed task')
+    }
     signal.throwIfAborted()
-    acceptScrape(out, file, candidate => assertArbuzCoverage(candidate, ARBUZ_FULL_SCOPE, true))
-    log(`PASS categories=${completed} products=${products} errors=0 elapsedMs=${Math.round(performance.now() - started)} output=${out}`)
+    const file = checkpoint.assemble()
+    checkpoint.removePartial()
+    acceptScrape(out, file, candidate => assertArbuzCoverage(candidate, ARBUZ_FULL_SCOPE, true, true))
+    report('PASS', file.products.length)
   } catch (error) {
-    log(`FAIL categories=${completed} products=${products} errors=${errors} elapsedMs=${Math.round(performance.now() - started)} output=${out}`)
+    if (isArbuzAccessFailure(error)) checkpoint.stopAccess()
+    checkpoint.writePartial()
+    report('FAIL', checkpoint.assemble().products.length)
     throw error
   }
 }

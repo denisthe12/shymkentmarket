@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, statSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, statSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -269,39 +269,119 @@ describe('Arbuz PART_04', () => {
       { id: '9000000', path: ['new'], parentId: null }])).toThrow(/drift/)
   })
 
-  it('runs the full manual entry on synthetic data, replaces atomically, and preserves the prior file after a second-category failure', async () => {
+  const head = 'a'.repeat(40)
+  const newRun = { head, resume: false }
+  const resumed = { head, resume: true }
+  const nodes = treeMarkup(ARBUZ_TREE_INVENTORY)
+  const read = (file: string) => JSON.parse(readFileSync(file, 'utf8'))
+
+  it('resumes a failed local category only and restores the original deduplication priority', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
     const log = vi.fn()
     const budgets = manualArbuzBudgets(['1000', '100', '90'])
-    const nodes = treeMarkup(ARBUZ_TREE_INVENTORY)
     const [first, next] = ARBUZ_FULL_SCOPE
     if (!first || !next) throw new Error('expected populated inventory')
     try {
       const path = manualArbuzOutput(folder)
-      expect(existsSync(path)).toBe(false)
       const active = new AbortController()
-      const fail = context((id, p) => frame(id, p, 1, [item(id, { priceActual: id === next.id ? 0 : 150 })]), nodes)
-      await expect(collectManualArbuz(() => fail, folder, budgets, active.signal, log, fakeClock())).rejects.toThrow()
-      expect(fail.fetch).toHaveBeenCalledTimes(2)
-      expect(fail.close).toHaveBeenCalledOnce()
+      // The first-priority category fails. All the later ones are checkpointed.
+      const partial = context((id, p) => frame(id, p, 1, [item('shared', { priceActual: id === first.id ? 0 : 150 })]), nodes)
+      await expect(collectManualArbuz(() => partial, folder, budgets, active.signal, log, fakeClock(), newRun)).rejects.toThrow()
       expect(existsSync(path)).toBe(false)
-      const success = (price: number) => context((id, p) => frame(id, p, 1, [item(id, { priceActual: price })]), nodes)
-      await collectManualArbuz(() => success(150), folder, budgets, active.signal, log, fakeClock())
-      await collectManualArbuz(() => success(200), folder, budgets, active.signal, log, fakeClock())
+      const status = read(join(folder, 'checkpoint/status.json'))
+      expect(status.completed).toHaveLength(148)
+      expect(status.failed).toMatchObject([{ id: first.id, kind: 'local' }])
+      expect(status.pending).toEqual([])
+      const saved = read(join(folder, 'arbuz.partial.json'))
+      expect(saved).toMatchObject({ kind: 'arbuz-partial', products: [{ price: 150 }] })
+      expect(SourceFileSchema.safeParse(saved).success).toBe(false)
+
+      const success = context((id, p) => frame(id, p, 1, [item('shared', { priceActual: 200 })]), nodes)
+      await collectManualArbuz(() => success, folder, budgets, active.signal, log, fakeClock(), resumed)
+      expect(success.fetch).toHaveBeenCalledOnce()
+      expect(String(success.fetch.mock.calls[0]![0])).toContain('/' + first.id + '?')
+      const full = SourceFileSchema.parse(read(path))
+      expect(full.products).toHaveLength(1)
+      expect(full.products[0]).toMatchObject({ price: 200, sourceCategoryPath: first.path })
+      expect(full.sourceStats.duplicates).toBe(148)
+      expect(existsSync(join(folder, 'arbuz.partial.json'))).toBe(false)
+
       const bytes = readFileSync(path)
       const time = statSync(path).mtimeMs
-      const saved = SourceFileSchema.parse(JSON.parse(String(bytes)))
-      expect(saved.products).toHaveLength(ARBUZ_FULL_SCOPE.length)
-      expect(saved.products[0]).toMatchObject({ price: 200 })
-      const broken = context((id, p) => frame(id, p, 1, [item(id, { priceActual: id === next.id ? 0 : 220 })]), nodes)
-      await expect(collectManualArbuz(() => broken, folder, budgets, active.signal, log, fakeClock())).rejects.toThrow()
+      const checkpoint = join(folder, 'checkpoint', `category-${first.id}.json`)
+      const invalid = read(checkpoint)
+      invalid.category.products[0].price = 201
+      writeFileSync(checkpoint, JSON.stringify(invalid))
+      const never = vi.fn(() => success)
+      await expect(collectManualArbuz(never, folder, budgets, active.signal, log, fakeClock(), resumed))
+        .rejects.toThrow(/SHA256/)
+      expect(never).not.toHaveBeenCalled()
       expect(readFileSync(path)).toEqual(bytes)
       expect(statSync(path).mtimeMs).toBe(time)
-      expect(existsSync(path + '.tmp')).toBe(false)
-      expect(log).toHaveBeenCalledWith(expect.stringMatching(/^PASS categories=149 products=149 errors=0/))
-      expect(log).toHaveBeenCalledWith(expect.stringMatching(/^FAIL categories=1/))
     } finally { rmSync(folder, { force: true, recursive: true }) }
-  })
+  }, 20000)
+
+  it('retains 76 fully committed categories after request 400 receives 401 and refuses to hop sessions', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
+    const positions = new Map(ARBUZ_FULL_SCOPE.map(({ id }, i) => [id, i]))
+    const bids = manualArbuzBudgets(['1000', '100', '90'])
+    const signal = new AbortController().signal
+    const log = vi.fn()
+    const fetches = context((id, page) => {
+      const i = positions.get(id)!
+      const count = (i < 18 ? 6 : 5) * 40
+      const start = (page - 1) * 40
+      return frame(id, page, count, rows(40, start))
+    }, nodes)
+    const raw = fetches.fetch.getMockImplementation()!
+    let calls = 0
+    fetches.fetch.mockImplementation((...args) =>
+      ++calls === 400 ? Promise.resolve(new Response(null, { status: 401 })) : raw(...args))
+    try {
+      await expect(collectManualArbuz(() => fetches, folder, bids, signal, log, fakeClock(), newRun)).rejects.toThrow()
+      expect(calls).toBe(400)
+      expect(fetches.close).toHaveBeenCalledOnce()
+      const status = read(join(folder, 'checkpoint/status.json'))
+      expect(status.completed).toHaveLength(76)
+      expect(status.pending).toHaveLength(72)
+      expect(status.failed).toMatchObject([{ id: ARBUZ_FULL_SCOPE[76]!.id, page: 2, status: 401, kind: 'access' }])
+      expect(existsSync(join(folder, 'arbuz.json'))).toBe(false)
+      const never = vi.fn(() => fetches)
+      await expect(collectManualArbuz(never, folder, bids, signal, log, fakeClock(), resumed))
+        .rejects.toThrow(/unresolved source access refusal/)
+      expect(never).not.toHaveBeenCalled()
+    } finally { rmSync(folder, { force: true, recursive: true }) }
+  }, 20000)
+
+  it('checkpoints before Ctrl+C and restarts the interrupted category from page one', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
+    const log = vi.fn()
+    const runtime = new AbortController()
+    const budgets = manualArbuzBudgets(['1000', '100', '90'])
+    const interruptedId = ARBUZ_FULL_SCOPE[1]!.id
+    const checkpointedId = ARBUZ_FULL_SCOPE[0]!.id
+    const stopped = context((id, page) => {
+      if (id === interruptedId && page === 2) runtime.abort()
+      return id === interruptedId ? frame(id, page, 41, rows(page === 1 ? 40 : 1, 40 * (page - 1))) :
+        frame(id, page, 1, [item(id)])
+    }, nodes)
+    try {
+      await expect(collectManualArbuz(() => stopped, folder, budgets, runtime.signal, log, fakeClock(), newRun)).rejects.toThrow()
+      const p = read(join(folder, 'arbuz.partial.json'))
+      expect(p.completed).toEqual([checkpointedId])
+      expect(p.pending).toContain(interruptedId)
+      expect(existsSync(join(folder, 'arbuz.json'))).toBe(false)
+      const finish = context((id, page) => frame(id, page, 1, [item(id)]), nodes)
+      const recovered = new AbortController()
+      await collectManualArbuz(() => finish, folder, budgets, recovered.signal, log, fakeClock(), resumed)
+      expect(finish.prepare).toHaveBeenCalledOnce()
+      expect(finish.fetch).toHaveBeenCalledTimes(148)
+      const [target] = finish.fetch.mock.calls[0]!
+      expect(new URL(String(target)).pathname).toContain(interruptedId)
+      expect(new URL(String(target)).searchParams.has('page')).toBe(false)
+      expect(SourceFileSchema.parse(read(join(folder, 'arbuz.json'))).products).toHaveLength(149)
+    } finally { rmSync(folder, { force: true, recursive: true }) }
+  }, 20000)
 
   it('fails closed before publication on a full request cap or in-flight deadline', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
@@ -310,7 +390,7 @@ describe('Arbuz PART_04', () => {
     const log = vi.fn()
     try {
       const many = context((id, p) => frame(id, p, 41, rows(40)), nodes)
-      await expect(collectManualArbuz(() => many, folder, cap, new AbortController().signal, log, fakeClock()))
+      await expect(collectManualArbuz(() => many, folder, cap, new AbortController().signal, log, fakeClock(), newRun))
         .rejects.toThrow()
       expect(many.fetch).toHaveBeenCalledOnce()
       expect(many.close).toHaveBeenCalledOnce()
@@ -325,7 +405,7 @@ describe('Arbuz PART_04', () => {
           deadline.abort(new Error('simulated deadline'))
         })
       })
-      await expect(collectManualArbuz(() => stalled, folder, cap, deadline.signal, log, fakeClock()))
+      await expect(collectManualArbuz(() => stalled, folder, cap, deadline.signal, log, fakeClock(), resumed))
         .rejects.toThrow(/cancelled/)
       expect(stalled.fetch).toHaveBeenCalledOnce()
       expect(stalled.close).toHaveBeenCalledOnce()

@@ -38,7 +38,7 @@ export interface StoreModule<T extends StoreTask, C = undefined> {
 export type RunOptions = {
   env?: Record<string, string | undefined>
   fetchImpl?: typeof fetch
-  http?: Pick<HttpClientOptions, 'strictRetryAfter' | 'redactErrors' | 'abortPending' | 'retries'>
+  http?: Pick<HttpClientOptions, 'strictRetryAfter' | 'redactErrors' | 'abortPending' | 'retries' | 'retryDelaysMs' | 'maxDelayMs' | 'recoverUnauthorized'>
   /** Disable recovery when a category must be collected in one consistent pass. */
   recount?: boolean
   /** Continue the current category before the next seed (serial runs only). */

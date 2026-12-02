@@ -1,5 +1,6 @@
 import type { Browser, Route, Response as BrowserResponse } from 'playwright'
 import { describe, expect, it, vi } from 'vitest'
+import { createHttpClient, Limiter } from '../src/scrape/core/index.js'
 import { createArbuzBrowserGuest } from '../src/scrape/stores/arbuz/guest.js'
 import { arbuzCatalogUrl, withArbuzSession } from '../src/scrape/stores/arbuz/transport.js'
 
@@ -27,9 +28,14 @@ function fixture(code = 200, assets: ReturnType<typeof route>[] = []) {
   const repeated = route(token, 'POST')
   const outside = route('https://example.test/a.js', 'GET')
   const automatic = route(pageUrl, 'GET')
+  const refreshResponse = {
+    ok: () => true, status: () => 200, headers: () => ({ 'content-type': 'application/json' }),
+    dispose: vi.fn(async () => {}),
+  }
   const request = {
+    fetch: vi.fn(async (_url: string, _options: unknown) => refreshResponse),
     get: vi.fn(async (_url: string, _options: unknown) => ({
-      status: () => 200, headers: () => ({ 'content-type': 'application/json' }),
+      status: (): number => 200, headers: () => ({ 'content-type': 'application/json' }),
       body: async () => Buffer.from('{}'), dispose: vi.fn(async () => {}),
     })),
   }
@@ -54,7 +60,7 @@ function fixture(code = 200, assets: ReturnType<typeof route>[] = []) {
     }),
   }
   const browser = { close: vi.fn(async () => {}), newContext: vi.fn(async () => context) }
-  return { context, browser, document, bootstrap, repeated, outside, automatic, request, launch: async () => browser as unknown as Browser }
+  return { context, browser, document, bootstrap, repeated, outside, automatic, request, refreshResponse, launch: async () => browser as unknown as Browser }
 }
 
 describe('Arbuz browser guest wiring', () => {
@@ -87,7 +93,7 @@ describe('Arbuz browser guest wiring', () => {
     const mock = fixture(code)
     const guest = createArbuzBrowserGuest(2, mock.launch)
     const callback = vi.fn()
-    await expect(withArbuzSession(() => guest, callback)).rejects.toThrow('Arbuz session: setup')
+    await expect(withArbuzSession(() => guest, callback)).rejects.toThrow(/authorization|rate-limit|unexpected-response/)
     expect(callback).not.toHaveBeenCalled()
     expect(mock.document.response.dispose).toHaveBeenCalledOnce()
     expect(guest.stats()).toMatchObject({
@@ -95,6 +101,38 @@ describe('Arbuz browser guest wiring', () => {
       bootstrapRequests: 1, catalogRequests: 0, closed: true,
     })
     expect(mock.browser.close).toHaveBeenCalledOnce()
+  })
+
+  it.each([200, 401, 403, 429, 'replay-401'] as const)(
+    'attempts only the same-session refresh after 401 (%s)', async code => {
+    const mock = fixture()
+    const guest = createArbuzBrowserGuest(3, mock.launch)
+    const refused = {
+      status: (): number => 401, headers: () => ({ 'content-type': 'application/json' }),
+      body: async () => Buffer.from(''), dispose: vi.fn(async () => {}),
+    }
+    mock.request.get.mockResolvedValueOnce(refused)
+    if (code === 'replay-401') mock.request.get.mockResolvedValueOnce(refused)
+    else if (code !== 200) mock.request.fetch.mockResolvedValueOnce({
+      ...mock.refreshResponse, ok: () => false, status: () => code,
+    })
+    const request = withArbuzSession(() => guest, async ({ transport, signal }) => {
+      const client = createHttpClient({ ...transport.http, fetchImpl: transport.fetchImpl,
+        limiter: new Limiter({ rps: 1000, concurrency: 1 }), retryDelaysMs: [5000,60000] })
+      return client.json(pageUrl, { signal })
+    }, { recovery: true, maxRequests: 3 })
+    if (code === 200) await expect(request).resolves.toEqual({})
+    else await expect(request).rejects.toThrow(/authorization|rate-limit|HTTP 401/)
+    expect(mock.browser.newContext).toHaveBeenCalledOnce()
+    const refreshed = code === 200 || code === 'replay-401'
+    expect(mock.request.get).toHaveBeenCalledTimes(refreshed ? 2 : 1)
+    expect(mock.request.fetch).toHaveBeenCalledTimes(refreshed ? 2 : 1)
+    expect(mock.request.fetch).toHaveBeenNthCalledWith(1, token + '/refresh', {
+      method: 'POST', data: {}, headers: { accept: 'application/json' }, maxRedirects: 0, maxRetries: 0, timeout: 10_000,
+    })
+    if (code === 200) expect(mock.request.fetch).toHaveBeenNthCalledWith(2, origin + '/api/v1/auth/token?id=',
+      { method: 'GET', headers: { accept: 'application/json' }, maxRedirects: 0, maxRetries: 0, timeout: 10_000 })
+    expect(mock.context.close).toHaveBeenCalledOnce()
   })
 
   it('follows only the observed public same-origin script redirect and disposes both responses', async () => {
@@ -129,7 +167,7 @@ describe('Arbuz browser guest wiring', () => {
     const guest = createArbuzBrowserGuest(2, mock.launch)
     await expect(withArbuzSession(() => guest, async () => {
       throw new Error('unexpected ready')
-    })).rejects.toThrow('Arbuz session: setup')
+    })).rejects.toThrow(/challenge|unexpected-response/)
     expect(asset.wire.fetch).toHaveBeenCalledOnce()
     expect(asset.response.dispose).toHaveBeenCalledOnce()
     expect(mock.bootstrap.wire.fetch).not.toHaveBeenCalled()
@@ -147,7 +185,7 @@ describe('Arbuz browser guest wiring', () => {
     asset.wire.fetch.mockResolvedValueOnce(asset.response).mockResolvedValueOnce(hop.response)
     const mock = fixture(200, [asset])
     const guest = createArbuzBrowserGuest(2, mock.launch)
-    await expect(withArbuzSession(() => guest, vi.fn())).rejects.toThrow('Arbuz session: setup')
+    await expect(withArbuzSession(() => guest, vi.fn())).rejects.toThrow('Arbuz: unexpected-response')
     expect(asset.wire.fetch).toHaveBeenCalledTimes(2)
     expect(hop.response.dispose).toHaveBeenCalledOnce()
     expect(mock.browser.close).toHaveBeenCalledOnce()
