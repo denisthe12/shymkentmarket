@@ -25,6 +25,7 @@ export async function runStore<T extends StoreTask, C>(module: StoreModule<T, C>
   const clock = opts.clock ?? realClock
   const startedAt = clock.now()
   const { concurrency, rps } = resolveStoreLimits(module.storeCode, module.limits, opts.env ?? process.env, log)
+  if (opts.followUpsFirst && concurrency !== 1) throw new Error('Serial follow-ups require concurrency 1')
   const limiter = new Limiter({ concurrency, rps, clock })
   const http = createHttpClient({
     ...opts.http,
@@ -87,6 +88,7 @@ export async function runStore<T extends StoreTask, C>(module: StoreModule<T, C>
       {
         concurrency,
         stopOnError: true,
+        followUpsFirst: opts.followUpsFirst,
         onError: (task, err) => {
           errorCount++
           aborted = true

@@ -5,7 +5,10 @@ import { spawnSync } from 'node:child_process'
 import { describe, expect, it, vi } from 'vitest'
 import { acceptScrape } from '../src/scrape/accept.js'
 import { runArbuz } from '../src/scrape/stores/arbuz/index.js'
-import { ARBUZ_SCOPE, assertArbuzCoverage, assertArbuzScope } from '../src/scrape/stores/arbuz/scope.js'
+import { ARBUZ_SCOPE, assertArbuzCoverage, assertArbuzScope, checkedArbuzFullScope } from '../src/scrape/stores/arbuz/scope.js'
+import { ARBUZ_FULL_SCOPE, ARBUZ_TREE_INVENTORY } from '../src/scrape/stores/arbuz/scope.inventory.js'
+import type { ArbuzCategory } from '../src/scrape/stores/arbuz/tree.js'
+import { collectManualArbuz, manualArbuzBudgets, manualArbuzOutput } from '../src/scrape/stores/arbuz/manual.js'
 import { parseArbuzTree } from '../src/scrape/stores/arbuz/tree.js'
 import { SourceFileSchema } from '../src/types.js'
 
@@ -31,8 +34,19 @@ const frame = (id: string, current: number, count: number, data: unknown[], meta
   const last = Math.ceil(count / 40)
   return { data: { id, products: { data, page: { current, count, last, limit: 40, next: current < last ? current + 1 : null, ...meta } } } }
 }
-const limits = { concurrency: 2, maxConcurrency: 2, rps: 20, maxRps: 20 }
+const limits = { concurrency: 1, maxConcurrency: 1, rps: 20, maxRps: 20 }
+function fakeClock() {
+  let time = 0
+  return { now: () => time, sleep: async (ms: number) => { time += ms } }
+}
 const quiet = { env: {}, log: () => {} }
+const quick = () => ({ ...quiet, clock: fakeClock() })
+
+function treeMarkup(nodes: readonly ArbuzCategory[], path: readonly string[] = []): unknown[] {
+  return nodes.filter(node => node.path.length === path.length + 1 && path.every((part, i) => node.path[i] === part))
+    .map(node => ({ id: node.id, name: node.path.at(-1), uri: '/test',
+      children: treeMarkup(nodes, node.path) }))
+}
 
 function context(build: (id: string, page: number) => unknown | Promise<unknown>, nodes: unknown = tree) {
   return {
@@ -98,9 +112,8 @@ describe('Arbuz StoreModule', () => {
     expect(() => assertArbuzCoverage(file, ARBUZ_SCOPE, true)).toThrow(/coverage/)
   })
 
-  it.each([false, true])('deduplicates across categories deterministically if the first task is slow (%s)', async slow => {
+  it('deduplicates across categories using the first category in scope', async () => {
     const ctx = context(async (id, p) => {
-      if ((id === category.id) === slow) await new Promise(resolve => setTimeout(resolve, 150))
       return frame(id, p, 1, [item('overlap', { priceActual: id === category.id ? 200 : 400 })])
     })
     const file = await runArbuz(() => ctx, [category, second], { limits }, quiet)
@@ -135,7 +148,8 @@ describe('Arbuz StoreModule', () => {
     const file = await runArbuz(() => ctx, scope, { limits }, quiet)
     expect(file.errorCount).toBe(1)
     expect(file.sourceStats.recounted).toBe(0)
-    expect(ctx.fetch.mock.calls.filter(([url]) => String(url).includes('/19986?'))).toHaveLength(2)
+    expect(ctx.fetch).toHaveBeenCalledTimes(2)
+    expect(ctx.fetch.mock.calls.every(([url]) => String(url).includes('/19986?'))).toBe(true)
     expect(() => assertArbuzCoverage(file, scope, true)).toThrow(/coverage/)
   })
 
@@ -152,7 +166,7 @@ describe('Arbuz StoreModule', () => {
   it('does not refresh on rate limit in the limited run', async () => {
     const ctx = context(() => null)
     ctx.fetch.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': '1' } }))
-    const file = await runArbuz(() => ctx, ARBUZ_SCOPE, { verificationOnly: true, limits }, quiet)
+    const file = await runArbuz(() => ctx, ARBUZ_SCOPE, { limits }, quiet)
     expect(file.errorCount).toBe(1)
     expect(ctx.fetch).toHaveBeenCalledOnce()
     expect(ctx.prepare).toHaveBeenCalledOnce()
@@ -174,7 +188,8 @@ describe('Arbuz StoreModule', () => {
       expect(() => acceptScrape(path, incomplete, coverage)).toThrow()
       expect(() => acceptScrape(missing, incomplete, coverage)).toThrow()
       expect(existsSync(missing)).toBe(false)
-      expect(() => acceptScrape(path, { ...file, products: file.products.slice(0, 5) }, coverage)).toThrow(/drop above/)
+      const shortened = await runArbuz(() => context((id, p) => frame(id, p, 5, rows(5))), ARBUZ_SCOPE, { limits }, quick())
+      expect(() => acceptScrape(path, shortened, coverage)).toThrow(/drop above/)
       expect(readFileSync(path)).toEqual(saved)
       expect(statSync(path).mtimeMs).toBe(savedAt)
       expect(existsSync(path + '.tmp')).toBe(false)
@@ -182,7 +197,7 @@ describe('Arbuz StoreModule', () => {
         env: { PATH: process.env.PATH, SOURCES_DIR: dir, DOTENV_CONFIG_PATH: join(dir, 'absent') }, encoding: 'utf8',
       })
       expect(cli.status).toBe(1)
-      expect(cli.stderr).toMatch(/full catalogue scope must be confirmed/)
+      expect(cli.stderr).toMatch(/isolated manual Arbuz entry point/)
       expect(readFileSync(path)).toEqual(saved)
       expect(statSync(path).mtimeMs).toBe(savedAt)
       const updated = { ...file, products: file.products.map(p => ({ ...p, price: 200 })) }
@@ -190,5 +205,141 @@ describe('Arbuz StoreModule', () => {
       expect(SourceFileSchema.parse(JSON.parse(readFileSync(path, 'utf8'))).products[0]?.price).toBe(200)
       expect(existsSync(path + '.tmp')).toBe(false)
     } finally { rmSync(dir, { force: true, recursive: true }) }
+  })
+})
+
+describe('Arbuz PART_04', () => {
+  it('runs all pages and end events before starting the next category in one context', async () => {
+    const events: string[] = []
+    const ctx = context((id, page) => {
+      events.push(`get ${id}:${page}`)
+      const last = id === category.id ? 3 : 2
+      return frame(id, page, (last - 1) * 40 + 1, rows(page === last ? 1 : 40, (page - 1) * 40),
+        { next: Math.min(last, page + 1) })
+    })
+    const selected = [category, second]
+    const file = await runArbuz(() => ctx, selected, { limits,
+      onCategory: (phase, entry) => events.push(`${phase} ${entry.id}`),
+    }, quick())
+    expect(events).toEqual([
+      'start 19986', 'get 19986:1', 'get 19986:2', 'get 19986:3', 'end 19986',
+      'start 90002', 'get 90002:1', 'get 90002:2', 'end 90002',
+    ])
+    expect(ctx.prepare).toHaveBeenCalledOnce()
+    expect(ctx.close).toHaveBeenCalledOnce()
+    expect(() => assertArbuzCoverage(file, selected, true)).not.toThrow()
+    expect(file.sourceStats).toMatchObject({ available: 122, duplicates: 41, requests: 5, recounted: 0 })
+  })
+
+  it('stops from first-page metadata when the two-category request budget cannot fit the announced pages', async () => {
+    const ctx = context((id, p) => frame(id, p, 30 * 40, rows(40)))
+    const file = await runArbuz(() => ctx, [category, second], { limits, maxRequests: 30, maxPages: 30 }, quick())
+    expect(file.sourceStats).toMatchObject({ aborted: true, requests: 1, retries: 0 })
+    expect(file.errorCount).toBe(1)
+    expect(ctx.fetch).toHaveBeenCalledOnce()
+    expect(ctx.close).toHaveBeenCalledOnce()
+  })
+
+  it('cancels in-flight work and never starts the second category', async () => {
+    const ctx = context(() => null)
+    const cancelled = new AbortController()
+    ctx.fetch.mockImplementation(async (_, init) => {
+      cancelled.abort()
+      init?.signal?.throwIfAborted()
+      throw new Error('missing cancellation')
+    })
+    await expect(runArbuz(() => ctx, [category, second], { limits }, { ...quick(), signal: cancelled.signal }))
+      .rejects.toThrow(/cancelled/)
+    expect(ctx.fetch).toHaveBeenCalledOnce()
+    expect(ctx.close).toHaveBeenCalledOnce()
+  })
+
+  it('verifies every observed ID and rejects new, lost, conflicting and repeated paths', () => {
+    expect(checkedArbuzFullScope([...ARBUZ_TREE_INVENTORY].reverse())).toEqual(ARBUZ_FULL_SCOPE)
+    expect(ARBUZ_FULL_SCOPE).toHaveLength(149)
+    expect(ARBUZ_TREE_INVENTORY).toHaveLength(170)
+    expect(ARBUZ_FULL_SCOPE.find(({ id }) => id === '225161')?.path).toEqual(['Молоко, сыр и яйца'])
+    expect(ARBUZ_FULL_SCOPE.find(({ id }) => id === '225504')?.path).toEqual(['Скидки', 'Аптека'])
+    expect(() => checkedArbuzFullScope(ARBUZ_TREE_INVENTORY.slice(1))).toThrow()
+    const [alias] = ARBUZ_TREE_INVENTORY.slice(-1)
+    expect(() => checkedArbuzFullScope(ARBUZ_TREE_INVENTORY.slice(0, -1))).toThrow(/drift/)
+    if (!alias) throw new Error('expected inventory alias')
+    expect(() => checkedArbuzFullScope([...ARBUZ_TREE_INVENTORY, alias])).toThrow(/drift/)
+    expect(() => checkedArbuzFullScope([...ARBUZ_TREE_INVENTORY,
+      { id: '9000000', path: ['new'], parentId: null }])).toThrow(/drift/)
+  })
+
+  it('runs the full manual entry on synthetic data, replaces atomically, and preserves the prior file after a second-category failure', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
+    const log = vi.fn()
+    const budgets = manualArbuzBudgets(['1000', '100', '90'])
+    const nodes = treeMarkup(ARBUZ_TREE_INVENTORY)
+    const [first, next] = ARBUZ_FULL_SCOPE
+    if (!first || !next) throw new Error('expected populated inventory')
+    try {
+      const path = manualArbuzOutput(folder)
+      expect(existsSync(path)).toBe(false)
+      const active = new AbortController()
+      const fail = context((id, p) => frame(id, p, 1, [item(id, { priceActual: id === next.id ? 0 : 150 })]), nodes)
+      await expect(collectManualArbuz(() => fail, folder, budgets, active.signal, log, fakeClock())).rejects.toThrow()
+      expect(fail.fetch).toHaveBeenCalledTimes(2)
+      expect(fail.close).toHaveBeenCalledOnce()
+      expect(existsSync(path)).toBe(false)
+      const success = (price: number) => context((id, p) => frame(id, p, 1, [item(id, { priceActual: price })]), nodes)
+      await collectManualArbuz(() => success(150), folder, budgets, active.signal, log, fakeClock())
+      await collectManualArbuz(() => success(200), folder, budgets, active.signal, log, fakeClock())
+      const bytes = readFileSync(path)
+      const time = statSync(path).mtimeMs
+      const saved = SourceFileSchema.parse(JSON.parse(String(bytes)))
+      expect(saved.products).toHaveLength(ARBUZ_FULL_SCOPE.length)
+      expect(saved.products[0]).toMatchObject({ price: 200 })
+      const broken = context((id, p) => frame(id, p, 1, [item(id, { priceActual: id === next.id ? 0 : 220 })]), nodes)
+      await expect(collectManualArbuz(() => broken, folder, budgets, active.signal, log, fakeClock())).rejects.toThrow()
+      expect(readFileSync(path)).toEqual(bytes)
+      expect(statSync(path).mtimeMs).toBe(time)
+      expect(existsSync(path + '.tmp')).toBe(false)
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/^PASS categories=149 products=149 errors=0/))
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/^FAIL categories=1/))
+    } finally { rmSync(folder, { force: true, recursive: true }) }
+  })
+
+  it('fails closed before publication on a full request cap or in-flight deadline', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'arbuz-full-run-test-'))
+    const nodes = treeMarkup(ARBUZ_TREE_INVENTORY)
+    const cap = manualArbuzBudgets(['149', '100', '90'])
+    const log = vi.fn()
+    try {
+      const many = context((id, p) => frame(id, p, 41, rows(40)), nodes)
+      await expect(collectManualArbuz(() => many, folder, cap, new AbortController().signal, log, fakeClock()))
+        .rejects.toThrow()
+      expect(many.fetch).toHaveBeenCalledOnce()
+      expect(many.close).toHaveBeenCalledOnce()
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/remaining request budget/))
+
+      const deadline = new AbortController()
+      const stalled = context(() => null, nodes)
+      stalled.fetch.mockImplementation(async (_, init) => {
+        const signal = init?.signal
+        return new Promise((_, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true })
+          deadline.abort(new Error('simulated deadline'))
+        })
+      })
+      await expect(collectManualArbuz(() => stalled, folder, cap, deadline.signal, log, fakeClock()))
+        .rejects.toThrow(/cancelled/)
+      expect(stalled.fetch).toHaveBeenCalledOnce()
+      expect(stalled.close).toHaveBeenCalledOnce()
+      expect(existsSync(manualArbuzOutput(folder))).toBe(false)
+    } finally { rmSync(folder, { force: true, recursive: true }) }
+  })
+
+  it('refuses the smoke file as full and refuses default output or unbounded manual options', async () => {
+    const file = await runArbuz(() => context((id, p) => frame(id, p, 1, [item(id)])), [category, second], { limits }, quick())
+    expect(() => assertArbuzCoverage(file, ARBUZ_FULL_SCOPE, true)).toThrow(/coverage/)
+    expect(() => manualArbuzOutput(undefined)).toThrow(/isolated/)
+    expect(() => manualArbuzOutput('data/sources')).toThrow(/isolated/)
+    for (const args of [['148', '100', '90'], ['2001', '100', '90'], ['200', '201', '90'], ['200', '100', '121']]) {
+      expect(() => manualArbuzBudgets(args)).toThrow(/invalid/)
+    }
   })
 })

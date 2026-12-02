@@ -15,7 +15,6 @@ import { createFmartModule } from '../scrape/stores/fmart/index.js'
 import { assertFmartCoverage } from '../scrape/stores/fmart/coverage.js'
 import { assertFmartFreshPrices } from '../scrape/stores/fmart/fresh-prices.js'
 import { FMART_SECTIONS } from '../scrape/stores/fmart/scope.js'
-import { ARBUZ_SCOPE, ARBUZ_FULL_SCOPE_CONFIRMED, assertArbuzFullScope, assertArbuzCoverage } from '../scrape/stores/arbuz/scope.js'
 
 export type Scraper = {
   run: () => Promise<SourceFile>
@@ -23,16 +22,6 @@ export type Scraper = {
   compareWithPrevious?: (previous: SourceFile, file: SourceFile) => void
 }
 const SCRAPERS: Partial<Record<StoreCode, Scraper>> = {
-  ARBUZ: {
-    run: async () => {
-      assertArbuzFullScope()
-      const { runArbuz } = await import('../scrape/stores/arbuz/index.js')
-      const { createArbuzBrowserGuest } = await import('../scrape/stores/arbuz/guest.js')
-      const limits = { concurrency: 1, rps: 1, maxConcurrency: 1, maxRps: 1 }
-      return runArbuz(() => createArbuzBrowserGuest(100), ARBUZ_SCOPE, { limits })
-    },
-    assertCoverage: file => assertArbuzCoverage(file, ARBUZ_SCOPE, ARBUZ_FULL_SCOPE_CONFIRMED),
-  },
   // Скрап Magnum ограничен MAGNUM_SCOPE
   MAGNUM: {
     run: () => {
@@ -86,6 +75,10 @@ const SCRAPERS: Partial<Record<StoreCode, Scraper>> = {
 
 const args = parseScrapeArgs(process.argv.slice(2))
 const code = args?.code as StoreCode
+if (code === 'ARBUZ') {
+  console.error('[ARBUZ] Use the isolated manual Arbuz entry point in the PART_04 report')
+  process.exit(1)
+}
 const scraper = STORE_CODES.includes(code) ? SCRAPERS[code] : undefined
 if (!args || !scraper) { console.error(`usage: scrape <${Object.keys(SCRAPERS).join('|')}> [--accept-drop]`); process.exit(2) }
 let file: SourceFile

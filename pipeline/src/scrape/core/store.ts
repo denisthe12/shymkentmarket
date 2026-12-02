@@ -41,6 +41,8 @@ export type RunOptions = {
   http?: Pick<HttpClientOptions, 'strictRetryAfter' | 'redactErrors' | 'abortPending' | 'retries'>
   /** Disable recovery when a category must be collected in one consistent pass. */
   recount?: boolean
+  /** Continue the current category before the next seed (serial runs only). */
+  followUpsFirst?: boolean
   clock?: Clock
   random?: () => number
   now?: () => Date

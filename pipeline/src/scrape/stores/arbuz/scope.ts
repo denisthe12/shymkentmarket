@@ -1,4 +1,5 @@
 import type { SourceFile, SourceProduct } from '../../../types.js'
+import { ARBUZ_FULL_SCOPE, ARBUZ_TREE_INVENTORY } from './scope.inventory.js'
 import type { ArbuzCategory } from './tree.js'
 
 export type ArbuzScopeEntry = Pick<ArbuzCategory, 'id' | 'path'>
@@ -8,9 +9,7 @@ export const ARBUZ_SCOPE = [
   { id: '19986', path: ['Молоко, сыр и яйца', 'Молоко, сливки'] },
 ] as const satisfies readonly ArbuzScopeEntry[]
 
-export const ARBUZ_FULL_SCOPE_CONFIRMED: boolean = false
-
-export function assertArbuzFullScope(confirmed = ARBUZ_FULL_SCOPE_CONFIRMED): void {
+export function assertArbuzFullScope(confirmed: boolean): void {
   if (!confirmed) throw new Error('Arbuz: full catalogue scope must be confirmed in PART_04')
 }
 
@@ -27,6 +26,24 @@ export function assertArbuzScope(scope: readonly ArbuzScopeEntry[], tree: readon
       throw new Error('Arbuz: scope path missing or ambiguous')
     }
   }
+}
+
+function inventoryKey({ id, parentId, path }: ArbuzCategory): string {
+  return JSON.stringify([id, parentId, ...path])
+}
+
+export function checkedArbuzFullScope(tree: readonly ArbuzCategory[]): readonly ArbuzScopeEntry[] {
+  assertArbuzScope(ARBUZ_FULL_SCOPE, tree)
+  const expected = new Set(ARBUZ_TREE_INVENTORY.map(inventoryKey))
+  const actual = new Set(tree.map(inventoryKey))
+  if (actual.size !== tree.length || expected.size !== ARBUZ_TREE_INVENTORY.length ||
+      expected.size !== actual.size || [...actual].some(key => !expected.has(key))) {
+    throw new Error('Arbuz: storefront scope drift (added, missing, changed or repeated category path)')
+  }
+  if (new Set(tree.map(node => node.id)).size !== ARBUZ_FULL_SCOPE.length) {
+    throw new Error('Arbuz: inventory does not cover every storefront category ID')
+  }
+  return ARBUZ_FULL_SCOPE
 }
 
 export function resolveArbuzProductPath(
@@ -47,14 +64,29 @@ export function assertArbuzCoverage(file: SourceFile, scope: readonly ArbuzScope
   if (!scope.length || new Set(scope.map(category => category.id)).size !== scope.length ||
       file.storeCode !== 'ARBUZ' || file.city !== 'Almaty' || file.errorCount !== 0 ||
       !file.products.length || file.sourceStats.categories !== scope.length || file.sourceStats.aborted !== false ||
-      file.sourceStats.recounted !== 0) {
+      file.sourceStats.recounted !== 0 || file.sourceStats.retries !== 0 || file.sourceStats.skipped !== 0) {
     throw new Error('Arbuz: incomplete catalogue coverage')
   }
+  let available = 0
+  let requests = 0
   for (const { id } of scope) {
     const seen = file.sourceStats[`cat.${id}.seen`]
     const total = file.sourceStats[`cat.${id}.total`]
-    if (typeof total !== 'number' || total < 0 || !Number.isSafeInteger(total) || seen !== total) {
+    const ready = file.sourceStats[`cat.${id}.available`]
+    const missing = file.sourceStats[`cat.${id}.unavailable`]
+    const pages = file.sourceStats[`cat.${id}.pages`]
+    if (typeof total !== 'number' || total < 0 || !Number.isSafeInteger(total) || seen !== total ||
+        typeof ready !== 'number' || ready < 0 || !Number.isSafeInteger(ready) || missing !== total - ready ||
+        ready > total || pages !== Math.max(1, Math.ceil(total / 40))) {
       throw new Error('Arbuz: incomplete category coverage')
     }
+    available += ready
+    requests += pages
+  }
+  if (file.sourceStats.requests !== requests || file.sourceStats.tasks !== requests ||
+      file.sourceStats.available !== available || available < file.products.length ||
+      file.sourceStats.duplicates !== available - file.products.length ||
+      new Set(file.products.map(product => product.sourceProductId)).size !== file.products.length) {
+    throw new Error('Arbuz: inconsistent availability or duplicate totals')
   }
 }

@@ -1,3 +1,4 @@
+import type { SourceProduct } from '../../../types.js'
 import type { RunOptions, StoreModule } from '../../core/index.js'
 import { runStore } from '../../core/index.js'
 import type { StoreLimits } from '../../core/limits.js'
@@ -9,31 +10,49 @@ type Task = { category: string; page: number }
 type Progress = { page: number; count: number; last: number; ids: Set<string> }
 
 export type ArbuzPageSample = {
-  category: string; page: number; count: number; last: number; next?: number | null; seen: number; available: number
+  category: string; page: number; count: number; last: number; next?: number | null; limit: number
+  seen: number; available: number; unique: number; requests: number; elapsedMs: number
 }
 
 type CatalogueOptions = {
   limits: StoreLimits
-  verificationOnly?: boolean
-  onPage?: (page: ArbuzPageSample) => void
+  maxPages?: number
+  maxRequests?: number
+  onCategory?: (phase: 'start' | 'end', entry: ArbuzScopeEntry, position: number, total: number) => void
+  onPage?: (page: ArbuzPageSample, products: readonly SourceProduct[]) => void
 }
 
 const PAGE_SIZE = 40
-const MAX_PAGES = 100
+export const ARBUZ_LIMITS = { concurrency: 1, rps: 0.45, maxConcurrency: 1, maxRps: 0.45 }
+const DEFAULT_PAGES = 100
 
-export function createArbuzModule(
+function createArbuzModule(
   scope: readonly ArbuzScopeEntry[], tree: readonly ArbuzCategory[], signal: AbortSignal, options: CatalogueOptions,
-): StoreModule<Task> {
+) {
   assertArbuzScope(scope, tree)
   const byId = new Map(scope.map(category => [category.id, category]))
+  const positions = new Map(scope.map(({ id }, i) => [id, i + 1]))
   const progress = new Map<string, Progress>()
-  return {
+  const totals = new Map<string, { available: number; pages: number }>()
+  const unique = new Set<string>()
+  const started = performance.now()
+  const maxPages = options.maxPages ?? DEFAULT_PAGES
+  const maxRequests = options.maxRequests ?? Number.MAX_SAFE_INTEGER
+  let requests = 0
+  const module: StoreModule<Task> = {
     storeCode: 'ARBUZ', city: 'Almaty', limits: options.limits,
     seeds: () => scope.map(({ id }) => ({ category: id, page: 1 })),
     describe: task => `Arbuz category ${task.category} page ${task.page}`,
     async handle(task, _, http) {
       const category = byId.get(task.category)
-      if (!category || task.page > MAX_PAGES) throw new Error('Arbuz: task outside scope or page limit')
+      const position = positions.get(task.category)
+      if (!category || position === undefined || task.page > maxPages) {
+        throw new Error('Arbuz: task outside scope or page limit')
+      }
+      signal.throwIfAborted()
+      if (requests >= maxRequests) throw new Error('Arbuz: catalogue request budget exhausted')
+      if (task.page === 1) options.onCategory?.('start', category, position, scope.length)
+      requests++
       const result = await readArbuzCatalogPage(http, category.id, task.page, category.path, signal)
       const page = result.page
       if (result.categoryId !== category.id || !page || page.current !== task.page || page.limit !== PAGE_SIZE) {
@@ -41,13 +60,16 @@ export function createArbuzModule(
       }
       const { count, last, current, next } = page
       const expectedLast = Math.ceil(count / PAGE_SIZE)
-      if ((last !== expectedLast && !(count === 0 && last === 1)) || last > MAX_PAGES ||
+      if ((last !== expectedLast && !(count === 0 && last === 1)) || last > maxPages ||
           current > Math.max(1, last) || result.rows.length !== Math.min(PAGE_SIZE, count - (current - 1) * PAGE_SIZE)) {
         throw new Error('Arbuz: inconsistent catalogue totals or page limit')
       }
+      if (current === 1 && requests + Math.max(0, last - 1) + scope.length - position > maxRequests) {
+        throw new Error(`Arbuz: category reports ${last} pages, exceeding remaining request budget with pending category seeds`)
+      }
       const hasMore = current < last
       if (hasMore && next !== current + 1) throw new Error('Arbuz: invalid next page')
-      // The API's final-page sentinel has not been observed. Never follow it.
+      // Terminal metadata is checked, but never enqueued.
       if (!hasMore && typeof next === 'number' && next !== 0 && next !== current) {
         throw new Error('Arbuz: unexpected next on final page')
       }
@@ -64,30 +86,50 @@ export function createArbuzModule(
       }
       state.page = current
       progress.set(category.id, state)
-      options.onPage?.({ category: category.id, page: current, count, last, next, seen: result.rows.length, available: products.length })
+      const previous = totals.get(category.id)?.available ?? 0
+      totals.set(category.id, { available: previous + products.length, pages: current })
+      for (const product of products) unique.add(product.sourceProductId)
+      options.onPage?.({
+        category: category.id, page: current, count, last, next, limit: page.limit,
+        seen: result.rows.length, available: products.length, unique: unique.size,
+        requests, elapsedMs: Math.round(performance.now() - started),
+      }, products)
+      if (!hasMore) options.onCategory?.('end', category, position, scope.length)
       return {
         products,
         seen: result.rows.length,
-        total: options.verificationOnly ? undefined : count,
-        next: hasMore && (!options.verificationOnly || current < 2) ? [{ category: category.id, page: current + 1 }] : [],
+        total: count,
+        next: hasMore ? [{ category: category.id, page: current + 1 }] : [],
       }
     },
   }
+  return { module, totals }
 }
 
 type CatalogueGuest = ArbuzGuestContext & { catalogueHtml(): string }
 
 export async function runArbuz(
-  create: () => CatalogueGuest, scope: readonly ArbuzScopeEntry[], options: CatalogueOptions,
+  create: () => CatalogueGuest, scope: readonly ArbuzScopeEntry[] | ((tree: readonly ArbuzCategory[]) => readonly ArbuzScopeEntry[]), options: CatalogueOptions,
   run: Pick<RunOptions, 'env' | 'log' | 'clock'> & { signal?: AbortSignal } = {},
 ) {
   let provider: CatalogueGuest
-  return withArbuzSession(() => { provider = create(); return provider }, ({ signal, transport }) => {
+  return withArbuzSession(() => { provider = create(); return provider }, async ({ signal, transport }) => {
     const tree = parseArbuzTree(provider.catalogueHtml())
-    const module = createArbuzModule(scope, tree, signal, options)
-    return runStore(module, {
-      ...run, ...transport, recount: false,
-      http: { ...transport.http, ...(options.verificationOnly ? { retries: 0 } : {}) },
+    const selected = typeof scope === 'function' ? scope(tree) : scope
+    const { module, totals } = createArbuzModule(selected, tree, signal, options)
+    const file = await runStore(module, {
+      ...run, ...transport, recount: false, followUpsFirst: true,
+      http: { ...transport.http, retries: 0 },
     })
+    let available = 0
+    for (const [id, count] of totals) {
+      file.sourceStats[`cat.${id}.available`] = count.available
+      file.sourceStats[`cat.${id}.unavailable`] = Number(file.sourceStats[`cat.${id}.seen`]) - count.available
+      file.sourceStats[`cat.${id}.pages`] = count.pages
+      available += count.available
+    }
+    file.sourceStats.available = available
+    file.sourceStats.duplicates = available - file.products.length
+    return file
   }, { signal: run.signal })
 }
