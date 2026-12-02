@@ -36,7 +36,7 @@ case "$SYNC_OUT" in
 esac
 BUNDLE="$SYNC_OUT/bundle.json"
 
-STORES=(magnum gramad)
+STORES=(magnum gramad fmart)
 started=$SECONDS
 failed=()
 
