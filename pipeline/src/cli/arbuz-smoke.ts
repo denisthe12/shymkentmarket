@@ -15,8 +15,8 @@ const diagnostics: string[] = []
 const prices = new Map<string, { checked: number; weighted: number; promotional: number }>()
 const PriceSample = z.object({
   id: z.union([z.string(), z.number().int().positive()]).transform(value => String(value).trim()),
-  isAvailable: z.literal(true), isWeighted: z.boolean(),
-  priceActual: z.number().int().positive(),
+  isAvailable: z.literal(true), measure: z.enum(['кг', 'шт']),
+  priceActual: z.number().positive(),
   pricePrevious: z.unknown(),
 })
 const WirePage = z.object({ data: z.object({ products: z.object({ data: z.array(z.unknown()) }) }) })
@@ -66,14 +66,14 @@ try {
       for (const product of products) {
         const sample = samples.get(product.sourceProductId)
         const previous = sample?.pricePrevious
-        const oldPrice = sample && typeof previous === 'number' && Number.isInteger(previous) &&
-          previous > sample.priceActual && previous <= 2_147_483_647 ? previous : null
-        if (!sample || product.price !== sample.priceActual || product.oldPrice !== oldPrice ||
-            product.rawPayload.priceUnit !== (sample.isWeighted ? 'kg' : null)) {
+        const roundedPrevious = typeof previous === 'number' ? Math.round(previous) : NaN
+        const oldPrice = roundedPrevious > product.price && roundedPrevious <= 2_147_483_647 ? roundedPrevious : null
+        if (!sample || product.price !== Math.round(sample.priceActual) || product.oldPrice !== oldPrice ||
+            product.rawPayload.priceUnit !== (sample.measure === 'кг' ? 'kg' : null)) {
           throw new Error('Arbuz: JSON price or unit mismatch')
         }
         tally.checked++
-        if (sample.isWeighted) tally.weighted++
+        if (sample.measure === 'кг') tally.weighted++
         if (oldPrice !== null) tally.promotional++
       }
       prices.set(page.category, tally)

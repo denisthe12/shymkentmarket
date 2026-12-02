@@ -6,8 +6,9 @@ export type ArbuzProductResult =
   | { kind: 'unavailable'; sourceProductId: string }
 
 export class ArbuzParseError extends Error {
-  constructor(readonly field: string, readonly row?: number) {
-    super(`Arbuz: invalid ${field}${row === undefined ? '' : ` at product row ${row + 1}`}`)
+  constructor(readonly field: string, readonly row?: number, readonly unitDetails?: string) {
+    super(`Arbuz: invalid ${field}${row === undefined ? '' : ` at product row ${row + 1}`}` +
+      (unitDetails === undefined ? '' : ` (${unitDetails})`))
     this.name = 'ArbuzParseError'
   }
 }
@@ -17,7 +18,8 @@ const IdSchema = z.union([
   z.string().trim().min(1),
   z.number().int().positive().transform(String),
 ])
-const MoneySchema = SourceProductSchema.shape.price
+// Arbuz can publish decimal tenge. The output contract stores whole tenge.
+const MoneySchema = z.number().positive().transform(Math.round).pipe(SourceProductSchema.shape.price)
 const NameSchema = SourceProductSchema.shape.name
 const BrandSchema = z.string().trim().nullish()
 const PageSchema = z.object({
@@ -59,6 +61,15 @@ function imageUrl(primary: unknown, alternatives: unknown): string | null {
   return null
 }
 
+function unitError(field: 'isWeighted' | 'measure', id: string, measure: unknown, flag: unknown): ArbuzParseError {
+  const safeId = /^[0-9]{1,16}$/.test(id) ? id : '[redacted]'
+  const safeMeasure = typeof measure === 'string' && /^[а-яё]{1,8}\.?$/iu.test(measure)
+    ? JSON.stringify(measure)
+    : measure === null ? 'null' : measure === undefined ? '[missing]' : '[redacted]'
+  const safeFlag = typeof flag === 'boolean' ? String(flag) : flag === undefined ? '[missing]' : '[invalid]'
+  return new ArbuzParseError(field, undefined, `id=${safeId}, measure=${safeMeasure}, isWeighted=${safeFlag}`)
+}
+
 export function parseArbuzProduct(input: unknown, categoryPath: readonly string[]): ArbuzProductResult {
   const raw = required(ObjectSchema, input, 'product')
   const sourceProductId = required(IdSchema, raw.id, 'id')
@@ -69,14 +80,18 @@ export function parseArbuzProduct(input: unknown, categoryPath: readonly string[
   const brand = required(BrandSchema, raw.brandName, 'brandName') || null
   const price = required(MoneySchema, raw.priceActual, 'priceActual')
   const previous = MoneySchema.safeParse(raw.pricePrevious)
-  const isWeighted = required(z.boolean(), raw.isWeighted, 'isWeighted')
-  if (raw.measure !== (isWeighted ? 'кг' : 'шт')) throw new ArbuzParseError('measure')
+  const { isWeighted, measure } = raw
+  if (typeof isWeighted !== 'boolean') throw unitError('isWeighted', sourceProductId, measure, isWeighted)
+  // Arbuz's card displays priceActual per measure. isWeighted controls quantity behavior.
+  if (measure !== 'шт' && !(measure === 'кг' && isWeighted)) {
+    throw unitError('measure', sourceProductId, measure, isWeighted)
+  }
 
   const rawPayload: SourceProduct['rawPayload'] = {
     isAvailable,
     isWeighted,
-    measure: raw.measure,
-    priceUnit: isWeighted ? 'kg' : null,
+    measure,
+    priceUnit: measure === 'кг' ? 'kg' : null,
   }
   if (typeof raw.weightMin === 'number' && Number.isFinite(raw.weightMin) && raw.weightMin > 0) {
     rawPayload.weightMin = raw.weightMin
@@ -121,7 +136,7 @@ export function parseArbuzCatalogPage(input: unknown, categoryPath: readonly str
     try {
       return parseArbuzProduct(item, categoryPath)
     } catch (error) {
-      if (error instanceof ArbuzParseError) throw new ArbuzParseError(error.field, row)
+      if (error instanceof ArbuzParseError) throw new ArbuzParseError(error.field, row, error.unitDetails)
       throw error
     }
   })

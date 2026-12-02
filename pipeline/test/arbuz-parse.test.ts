@@ -48,12 +48,12 @@ describe('parseArbuzProduct', () => {
     expect(product({ priceSpecial: null }).price).toBe(969)
   })
 
-  it.each([undefined, null, 0, 969, 968, -1, 970.1, '1139', maxPrice + 1, Infinity, NaN])(
+  it.each([undefined, null, 0, 969, 968, -1, 969.49, '1139', maxPrice + 1, Infinity, NaN])(
     'omits an absent or invalid old price (%s)',
     (pricePrevious) => expect(product({ pricePrevious }).oldPrice).toBeNull(),
   )
 
-  it.each([undefined, null, '969', 0, -1, 1.25, NaN, Infinity, maxPrice + 1])(
+  it.each([undefined, null, '969', 0, -1, 0.49, NaN, Infinity, maxPrice + 0.5, maxPrice + 1])(
     'rejects an invalid current price (%s)',
     (priceActual) => expect(() => product({ priceActual, priceSpecial: 969 })).toThrow(/invalid priceActual/),
   )
@@ -122,12 +122,49 @@ describe('parseArbuzProduct', () => {
       .toMatchObject({ price: 969, rawPayload: { isWeighted: false, measure: 'шт', priceUnit: null } })
   })
 
+  it('keeps the observed price per piece for the quantity-weighted piece', () => {
+    expect(product({ isWeighted: true, measure: 'шт', weightMin: 1,
+      priceActual: 1122, pricePrevious: 0, priceSpecial: null })).toMatchObject({
+      price: 1122, oldPrice: null, rawPayload: { isWeighted: true, measure: 'шт', priceUnit: null, weightMin: 1 },
+    })
+  })
+
+  it('retains the current price and legitimate discount on the same piece basis', () => {
+    expect(product({ isWeighted: true, measure: 'шт', weightMin: 2,
+      priceActual: 1122, pricePrevious: 1500, priceSpecial: 890 })).toMatchObject({
+      price: 1122, oldPrice: 1500,
+      rawPayload: { isWeighted: true, measure: 'шт', priceUnit: null, weightMin: 2, priceSpecial: 890 },
+    })
+  })
+
+  it('rounds the observed available piece price 948.6 to 949 tenge', () => {
+    expect(product({ isWeighted: true, measure: 'шт', weightMin: 1,
+      priceActual: 948.6, pricePrevious: 0, priceSpecial: null })).toMatchObject({
+      price: 949, oldPrice: null, rawPayload: { measure: 'шт', isWeighted: true, priceUnit: null, weightMin: 1 },
+    })
+  })
+
+  it.each([[100.49, 100], [100.5, 101], [100.51, 101], [0.5, 1], [maxPrice + 0.49, maxPrice]])(
+    'rounds the unit price %s to %s without rescaling by weight',
+    (priceActual, price) => {
+      expect(product({ isWeighted: true, measure: 'кг', weightMin: 0.25, priceActual }))
+        .toMatchObject({ price, rawPayload: { priceUnit: 'kg', weightMin: 0.25 } })
+    },
+  )
+
+  it('rounds old and special prices on the same basis and suppresses a rounded-away discount', () => {
+    expect(product({ priceActual: 948.49, pricePrevious: 948.5, priceSpecial: 940.5 }))
+      .toMatchObject({ price: 948, oldPrice: 949, rawPayload: { priceSpecial: 941 } })
+    expect(product({ priceActual: 948.5, pricePrevious: 949.49 }).oldPrice).toBeNull()
+    expect(product({ priceActual: 948.5, priceSpecial: 0.49 }).rawPayload).not.toHaveProperty('priceSpecial')
+  })
+
   it.each([undefined, null, 'true', 1])(
     'rejects a missing or malformed weight flag (%s)',
     (isWeighted) => expect(() => product({ isWeighted })).toThrow(/invalid isWeighted/),
   )
 
-  it.each([[false, 'кг'], [true, 'шт'], [true, 'г'], [true, 'л'], [true, undefined], [false, null], [false, 'л']])(
+  it.each([[false, 'кг'], [true, 'г'], [true, 'л'], [true, undefined], [false, null], [false, 'л']])(
     'rejects an unconfirmed price basis (%s, %s)',
     (isWeighted, measure) => expect(() => product({ isWeighted, measure })).toThrow(/invalid measure/),
   )
@@ -193,6 +230,24 @@ describe('parseArbuzCatalogPage', () => {
     expect(() => parseArbuzProduct(invalid, path)).toThrow(/^Arbuz: invalid priceActual$/)
     const input = { data: { id: privateValue, products: { data: [item(), invalid] } } }
     expect(() => parseArbuzCatalogPage(input, path)).toThrow(/^Arbuz: invalid priceActual at product row 2$/)
+  })
+
+  it('keeps the public unit diagnostics with the actual failing row after rows are reordered', () => {
+    const wrong = item({ id: 1234, measure: 'л', isWeighted: true })
+    const rows = [item(), wrong, item()]
+    const input = { data: { products: { data: rows } } }
+    expect(() => parseArbuzCatalogPage(input, path))
+      .toThrow('Arbuz: invalid measure at product row 2 (id=1234, measure="л", isWeighted=true)')
+    rows.reverse().shift()
+    expect(() => parseArbuzCatalogPage(input, path))
+      .toThrow('Arbuz: invalid measure at product row 1 (id=1234, measure="л", isWeighted=true)')
+  })
+
+  it('redacts invalid IDs, unit labels and flags in diagnostic messages', () => {
+    const secret = 'synthetic-private-marker'
+    const invalid = item({ id: secret, measure: secret + '\n', isWeighted: secret })
+    expect(() => parseArbuzProduct(invalid, path))
+      .toThrow('Arbuz: invalid isWeighted (id=[redacted], measure=[redacted], isWeighted=[invalid])')
   })
 
   it('is deterministic, does not mutate its input, and performs no network I/O', () => {
