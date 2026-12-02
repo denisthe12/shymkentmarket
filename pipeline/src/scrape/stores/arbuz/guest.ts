@@ -5,6 +5,27 @@ const ORIGIN = 'https://arbuz.kz'
 const STOREFRONT = '/ru/almaty/catalog/cat/19986-moloko_slivki'
 const TOKEN = '/api/auth/v2/token'
 const TIMEOUT = 10_000
+const BOOTSTRAP_BUDGET = 36
+const REDIRECT_LIMIT = 1
+const JSD_ENTRY = '/cdn-cgi/challenge-platform/scripts/jsd/main.js'
+const JSD_VERSIONED = /^\/cdn-cgi\/challenge-platform\/h\/b\/scripts\/jsd\/[a-f0-9]{12}\/main\.js$/
+const REDIRECTS = [301, 302, 303, 307, 308]
+
+function safePath(url: URL): string {
+  const path = url.pathname
+  if (url.origin !== ORIGIN) return '[other origin]'
+  if ([STOREFRONT, TOKEN, TOKEN + '/refresh', '/api/v1/auth/token', JSD_ENTRY].includes(path) ||
+      JSD_VERSIONED.test(path)) return path
+  if (isAuthPath(path)) return '[auth path]'
+  if (path.startsWith('/cdn-cgi/challenge-platform/')) return '[challenge path]'
+  return '[unrecognized path]'
+}
+
+const isAuthPath = (path: string) => /(?:^|\/)(?:login|LogIn|signin|sign-in|auth|oauth|profile)(?:\/|$)/i.test(path)
+
+type RedirectDiagnostic = {
+  resource: string; method: string; path: string; location: string | null; status: number
+}
 
 function bootstrapKey(route: Route): string | null {
   const request = route.request()
@@ -16,13 +37,31 @@ function bootstrapKey(route: Route): string | null {
   if (method === 'POST' && !url.search && url.pathname === TOKEN + '/refresh') return 'guest-initial'
   if (method === 'GET' && url.pathname === '/api/v1/auth/token' && url.search === '?id=') return 'guest-web'
   if (method === 'GET' && ['script', 'stylesheet'].includes(request.resourceType()) &&
-      /\.(?:m?js|css)$/i.test(url.pathname) && !url.pathname.startsWith('/api/')) return 'asset'
+      /\.(?:m?js|css)$/i.test(url.pathname) && !url.pathname.startsWith('/api/')) {
+    if (url.pathname.startsWith('/cdn-cgi/') &&
+        (url.pathname !== JSD_ENTRY || url.search || request.resourceType() !== 'script')) return null
+    return 'asset'
+  }
+  return null
+}
+
+function redirectProblem(from: URL, to: URL | null, resource: string, method: string, seen: Set<string>): string | null {
+  if (!to) return 'redirect-location-invalid'
+  if (to.origin !== ORIGIN || to.username || to.password) return 'redirect-origin'
+  if (isAuthPath(to.pathname)) return 'redirect-auth'
+  const publicJsd = to.pathname === JSD_ENTRY || JSD_VERSIONED.test(to.pathname)
+  if (to.pathname.startsWith('/cdn-cgi/') && !publicJsd) return 'redirect-challenge'
+  if (seen.has(to.href)) return 'redirect-loop'
+  if (seen.size > REDIRECT_LIMIT) return 'redirect-limit'
+  if (method !== 'GET' || resource !== 'script' || from.pathname !== JSD_ENTRY ||
+      !JSD_VERSIONED.test(to.pathname) || to.search || to.hash) return 'redirect-route-unconfirmed'
   return null
 }
 
 export type ArbuzGuestStats = {
   bootstrapRequests: number; catalogRequests: number; bootstrapMs: number
   bootstrapStop: string | null; catalogStatuses: number[]; catalogStartOffsetsMs: number[]
+  redirects: RedirectDiagnostic[]
   city: 'Almaty' | null; closed: boolean
 }
 
@@ -35,7 +74,7 @@ ArbuzGuestContext & { catalogueHtml(): string; stats(): ArbuzGuestStats } {
   const navigation = performance.now()
   const stats: ArbuzGuestStats = {
     bootstrapRequests: 0, catalogRequests: 0, bootstrapMs: 0, bootstrapStop: null, catalogStatuses: [],
-    catalogStartOffsetsMs: [], city: null, closed: false,
+    catalogStartOffsetsMs: [], redirects: [], city: null, closed: false,
   }
   const close = () => closing ??= (async () => {
     html = undefined
@@ -65,28 +104,47 @@ ArbuzGuestContext & { catalogueHtml(): string; stats(): ArbuzGuestStats } {
             await route.abort()
             return
           }
-          if (stats.bootstrapRequests >= 36) {
-            stats.bootstrapStop = 'request-budget'
-            await route.abort()
-            abort()
-            return
-          }
           used.add(key)
-          stats.bootstrapRequests++
+          const stop = async (reason: string) => {
+            stats.bootstrapStop ??= reason
+            await route.abort().catch(() => {})
+            abort()
+          }
+          const request = route.request()
+          const resource = request.resourceType()
+          const method = request.method()
+          let url = new URL(request.url())
+          const seen = new Set([url.href])
           try {
-            const reply = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: TIMEOUT })
-            try {
-              const code = reply.status()
-              if (reply.headers()['cf-mitigated'] === 'challenge' || [401, 403, 429].includes(code) ||
-                  (code >= 300 && code < 400)) {
-                stats.bootstrapStop = reply.headers()['cf-mitigated'] === 'challenge' ? 'challenge' : `HTTP ${code}`
-                await route.abort()
-                abort()
-                return
+            for (;;) {
+              if (stats.bootstrapStop) return await route.abort()
+              if (stats.bootstrapRequests >= BOOTSTRAP_BUDGET) return await stop('request-budget')
+              stats.bootstrapRequests++
+              const reply = await route.fetch({
+                ...(seen.size > 1 ? { url: url.href } : {}),
+                maxRedirects: 0, maxRetries: 0, timeout: TIMEOUT,
+              })
+              try {
+                const code = reply.status()
+                const headers = reply.headers()
+                if (headers['cf-mitigated']?.toLowerCase() === 'challenge') return await stop('challenge')
+                if ([401, 403, 429].includes(code)) return await stop(`HTTP ${code}`)
+                if (!REDIRECTS.includes(code)) {
+                  await route.fulfill({ response: reply })
+                  return
+                }
+                const location = headers.location ? URL.parse(headers.location, url) : null
+                stats.redirects.push({
+                  resource, method, path: safePath(url), status: code,
+                  location: location ? safePath(location) : null,
+                })
+                const problem = redirectProblem(url, location, resource, method, seen)
+                if (problem || !location) return await stop(problem ?? 'redirect-location-invalid')
+                url = location
+                seen.add(url.href)
+              } finally {
+                await reply.dispose()
               }
-              await route.fulfill({ response: reply })
-            } finally {
-              await reply.dispose()
             }
           } catch {
             await route.abort().catch(() => {})
@@ -102,13 +160,14 @@ ArbuzGuestContext & { catalogueHtml(): string; stats(): ArbuzGuestStats } {
           stats.bootstrapStop ??= response ? `storefront HTTP ${response.status()}` : 'storefront unavailable'
           throw new Error('Arbuz: storefront unavailable')
         }
-        if (!await guestReady) {
+        if (!await guestReady || stats.bootstrapStop) {
           stats.bootstrapStop ??= 'guest initialization not observed'
           throw new Error('Arbuz: guest initialization not observed')
         }
         ready = true
         html = await response.text()
         signal.throwIfAborted()
+        if (stats.bootstrapStop) throw new Error('Arbuz: guest initialization stopped')
         stats.city = 'Almaty'
       } catch (error) {
         stats.bootstrapStop ??= signal.aborted ? 'cancelled' : browser ? 'setup failed' : 'browser launch failed'
@@ -159,6 +218,7 @@ ArbuzGuestContext & { catalogueHtml(): string; stats(): ArbuzGuestStats } {
       if (html === undefined) throw new Error('Arbuz: storefront HTML unavailable')
       return html
     },
-    stats: () => ({ ...stats, catalogStatuses: [...stats.catalogStatuses], catalogStartOffsetsMs: [...stats.catalogStartOffsetsMs] }),
+    stats: () => ({ ...stats, redirects: stats.redirects.map(entry => ({ ...entry })),
+      catalogStatuses: [...stats.catalogStatuses], catalogStartOffsetsMs: [...stats.catalogStartOffsetsMs] }),
   }
 }
