@@ -19,37 +19,38 @@ export const SNAPSHOT = '18.11.2026'
 /** Дата, на которую сверены цифры в статьях (post.updated) */
 export const PUBLISHED = '2026-11-18'
 
-export const STORES = { arbuz: 'Arbuz', gramad: 'GraMad', magnumGo: 'Magnum Go', metro: 'METRO' } as const
+/** Сети, цены которых сравнивает Shymkent Market. Названия — как storeName в API (коды MAGNUM, GRAMAD, FMART) */
+export const STORES = { magnum: 'Magnum', gramad: 'Gramad', fmart: 'F-Mart' } as const
+/** Порядок столбцов в SAME_ITEM_PRICES */
+export const STORE_ORDER = [STORES.magnum, STORES.gramad, STORES.fmart] as const
 
 /** TODO(snapshot): корзина из 6 одинаковых позиций (молоко 1 л, рис 1 кг, яйца 10 шт, масло 1 л, сахар 1 кг, мука 2 кг) */
 export const BASKET = [
-  { store: STORES.metro, total: 4890 },
+  { store: STORES.fmart, total: 5090 },
   { store: STORES.gramad, total: 5210 },
-  { store: STORES.magnumGo, total: 5340 },
-  { store: STORES.arbuz, total: 5620 },
+  { store: STORES.magnum, total: 5340 },
 ]
 
 /** TODO(snapshot): товары в 2+ сетях — сколько раз сеть дешевле всех / сколько раз товар в ней есть */
 export const CHEAPEST_WINS = {
   total: 500,
-  metro: { wins: 180, presence: 320 },
-  gramad: { wins: 140, presence: 380 },
-  magnumGo: { wins: 120, presence: 420 },
-  arbuz: { wins: 80, presence: 400 },
+  magnum: { wins: 170, presence: 450 },
+  gramad: { wins: 150, presence: 380 },
+  fmart: { wins: 180, presence: 340 },
   medianSpreadPct: 10,
   shareOver20Pct: 25,
 }
 
-/** TODO(snapshot): одинаковые товары в разных сетях, ₸ */
+/** TODO(snapshot): одинаковые товары в разных сетях, ₸; prices — в порядке STORE_ORDER */
 export const SAME_ITEM_PRICES = {
-  head: ['Товар', STORES.arbuz, STORES.gramad, STORES.magnumGo, STORES.metro],
-  headKk: ['Тауар', STORES.arbuz, STORES.gramad, STORES.magnumGo, STORES.metro],
+  head: ['Товар', ...STORE_ORDER],
+  headKk: ['Тауар', ...STORE_ORDER],
   rows: [
-    { ru: 'Молоко 3,2% 1 л', kk: 'Сүт 3,2% 1 л', prices: [650, 610, 620, 590] },
-    { ru: 'Рис 1 кг', kk: 'Күріш 1 кг', prices: [890, 820, 850, 790] },
-    { ru: 'Яйца С1, 10 шт', kk: 'Жұмыртқа С1, 10 дана', prices: [990, 940, 960, 900] },
-    { ru: 'Масло подсолнечное 1 л', kk: 'Күнбағыс майы 1 л', prices: [1150, 1090, 1120, 1040] },
-    { ru: 'Сахар 1 кг', kk: 'Қант 1 кг', prices: [560, 520, 540, 500] },
+    { ru: 'Молоко 3,2% 1 л', kk: 'Сүт 3,2% 1 л', prices: [620, 610, 600] },
+    { ru: 'Рис 1 кг', kk: 'Күріш 1 кг', prices: [850, 820, 830] },
+    { ru: 'Яйца С1, 10 шт', kk: 'Жұмыртқа С1, 10 дана', prices: [960, 940, 920] },
+    { ru: 'Масло подсолнечное 1 л', kk: 'Күнбағыс майы 1 л', prices: [1120, 1090, 1070] },
+    { ru: 'Сахар 1 кг', kk: 'Қант 1 кг', prices: [540, 520, 510] },
   ],
 }
 
@@ -144,7 +145,9 @@ export const SRC = {
   usda: { title: 'USDA FoodData Central — состав продуктов', url: 'https://fdc.nal.usda.gov/' },
   who: { title: 'ВОЗ: здоровое питание (информационный бюллетень)', url: 'https://www.who.int/ru/news-room/fact-sheets/detail/healthy-diet' },
   foodSafety: { title: 'ВОЗ: пять принципов безопасности пищевых продуктов', url: 'https://www.who.int/ru/news-room/fact-sheets/detail/food-safety' },
-  gramadWolt: { title: 'Wolt: магазины GraMad в Шымкенте', url: 'https://wolt.com/ru/kaz/shymkent/brand/gramad' },
-  gramad2gis: { title: '2ГИС: супермаркет GraMad, Шымкент', url: 'https://2gis.kz/shymkent/firm/70000001091444488' },
+  gramadWolt: { title: 'Wolt: магазины Gramad в Шымкенте', url: 'https://wolt.com/ru/kaz/shymkent/brand/gramad' },
+  gramad2gis: { title: '2ГИС: супермаркет Gramad, Шымкент', url: 'https://2gis.kz/shymkent/firm/70000001091444488' },
+  fmartSite: { title: 'F-Mart: доставка продуктов на дом в Шымкенте', url: 'https://f-mart.kz/' },
+  fmartDelivery: { title: 'F-Mart: условия доставки', url: 'https://f-mart.kz/legal/dostavka/' },
   protectRights: { title: 'Закон РК «О защите прав потребителей» (adilet.zan.kz)', url: 'https://adilet.zan.kz/rus/docs/Z100000274_' },
 }

@@ -9,7 +9,7 @@ import { post as kk_kokonisBazaryMenZheliler } from './kk/kokonis-bazary-men-zhe
 import { post as kk_kopbalalyOtbasyByudzheti } from './kk/kopbalaly-otbasy-byudzheti'
 import { post as kk_kurishTandau } from './kk/kurish-tandau'
 import { post as kk_kuzgiDayyndyq } from './kk/kuzgi-dayyndyq'
-import { post as kk_metroKotermeSatypAlu } from './kk/metro-koterme-satyp-alu'
+import { post as kk_kotermeSatypAlu } from './kk/koterme-satyp-alu'
 import { post as kk_nauryzKozheQuny } from './kk/nauryz-kozhe-quny'
 import { post as kk_onlainZhetkizuTiimdiMe } from './kk/onlain-zhetkizu-tiimdi-me'
 import { post as kk_osimdikZhaneSaryMai } from './kk/osimdik-zhane-sary-mai'
@@ -30,7 +30,7 @@ import { post as kk_zeinetkerdinAzyqByudzheti } from './kk/zeinetkerdin-azyq-byu
 import { post as kk_zhazgyAuyzSu } from './kk/zhazgy-auyz-su'
 import { post as kk_zhumyrtqaDukendeMenBazarda } from './kk/zhumyrtqa-dukende-men-bazarda'
 import { post as ru_akciiVOnlaynMagazinah } from './ru/akcii-v-onlayn-magazinah'
-import { post as ru_arbuzIliMagnumGo } from './ru/arbuz-ili-magnum-go'
+import { post as ru_magnumIliFMart } from './ru/magnum-ili-f-mart'
 import { post as ru_baraninaIliGovyadina } from './ru/baranina-ili-govyadina'
 import { post as ru_bazarIliSupermarketShymkent } from './ru/bazar-ili-supermarket-shymkent'
 import { post as ru_byudzhetIftaraRamadan } from './ru/byudzhet-iftara-ramadan'
@@ -49,7 +49,7 @@ import { post as ru_kursTengeISum } from './ru/kurs-tenge-i-sum'
 import { post as ru_lepeshkaIHlebShymkent } from './ru/lepeshka-i-hleb-shymkent'
 import { post as ru_letnieNapitkiIMorozhenoe } from './ru/letnie-napitki-i-morozhenoe'
 import { post as ru_magazinyShymkentaNaKarte } from './ru/magaziny-shymkenta-na-karte'
-import { post as ru_metroOptomDlyaSemi } from './ru/metro-optom-dlya-semi'
+import { post as ru_pokupkiOptomDlyaSemi } from './ru/pokupki-optom-dlya-semi'
 import { post as ru_mzp2026IProdukty } from './ru/mzp-2026-i-produkty'
 import { post as ru_pitevayaVodaVZharu } from './ru/pitevaya-voda-v-zharu'
 import { post as ru_pomidoryIOgurcySezonnost } from './ru/pomidory-i-ogurcy-sezonnost'
@@ -79,9 +79,9 @@ export const POSTS: Post[] = [
   publishedOn(ru_korzinaNaNedelyuSemyaShymkent, '2026-10-20'),
   publishedOn(kk_ozbekstannanKeletinOnimder, '2026-10-10'),
   publishedOn(ru_produktyIzUzbekistana, '2026-10-08'),
-  publishedOn(ru_arbuzIliMagnumGo, '2026-09-28'),
-  publishedOn(kk_metroKotermeSatypAlu, '2026-09-21'),
-  publishedOn(ru_metroOptomDlyaSemi, '2026-09-14'),
+  publishedOn(ru_magnumIliFMart, '2026-09-28'),
+  publishedOn(kk_kotermeSatypAlu, '2026-09-21'),
+  publishedOn(ru_pokupkiOptomDlyaSemi, '2026-09-14'),
   publishedOn(kk_kuzgiDayyndyq, '2026-09-07'),
   publishedOn(ru_samsaDomaIliKupit, '2026-08-31'),
   publishedOn(kk_studenttinAptalyqByudzheti, '2026-08-24'),

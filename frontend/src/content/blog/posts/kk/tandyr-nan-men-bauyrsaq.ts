@@ -50,7 +50,7 @@ export const post: Post = {
     { type: 'h2', text: 'Ұн мен майды қайдан арзан алуға болады' },
     {
       type: 'p',
-      text: 'Желілердегі ұн, май және нан бағаларын [каталогтан](/kk/catalog) және [нан бөлімінен](/kk/collections/bread) салыстырыңыз. Көп пісіретін отбасыларға ұнды қаппен алу тиімді: [METRO-дан көтерме сатып алу](/kk/blog/metro-koterme-satyp-alu). Майды таңдау туралы — [өсімдік және сары май](/kk/blog/osimdik-zhane-sary-mai).',
+      text: 'Желілердегі ұн, май және нан бағаларын [каталогтан](/kk/catalog) және [нан бөлімінен](/kk/collections/bread) салыстырыңыз. Көп пісіретін отбасыларға ұнды қаппен алу тиімді: [көтерме сатып алу](/kk/blog/koterme-satyp-alu). Майды таңдау туралы — [өсімдік және сары май](/kk/blog/osimdik-zhane-sary-mai).',
     },
     { type: 'sources', items: [SRC.szptLaw, SRC.foodSafety] },
   ],

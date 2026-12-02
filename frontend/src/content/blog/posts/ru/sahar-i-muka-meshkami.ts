@@ -60,7 +60,7 @@ export const post: Post = {
     { type: 'h2', text: 'Где искать выгодные мешки' },
     {
       type: 'p',
-      text: 'Сравнивать цены на крупы, муку и сахар удобно в [каталоге](/ru/catalog), в разделах [крупы](/ru/collections/groats) и [сахар](/ru/collections/sugar). Об оптовой закупке в целом — статья [METRO для семьи](/ru/blog/metro-optom-dlya-semi), а о выборе риса — [рис для плова](/ru/blog/ris-dlya-plova).',
+      text: 'Сравнивать цены на крупы, муку и сахар удобно в [каталоге](/ru/catalog), в разделах [крупы](/ru/collections/groats) и [сахар](/ru/collections/sugar). Об оптовой закупке в целом — статья [покупки впрок для семьи](/ru/blog/pokupki-optom-dlya-semi), а о выборе риса — [рис для плова](/ru/blog/ris-dlya-plova).',
     },
     { type: 'sources', items: [SRC.foodSafety, SRC.szptLaw] },
   ],

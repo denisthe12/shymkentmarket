@@ -14,7 +14,7 @@ export const post: Post = {
   blocks: [
     {
       type: 'p',
-      text: `Shymkent Market сравнивает цены на продукты в сетях Шымкента: **${STORES.arbuz}, ${STORES.gramad}, ${STORES.magnumGo} и ${STORES.metro}**. Рассказываем, откуда берутся данные и как мы делаем сравнение честным.`,
+      text: `Shymkent Market сравнивает цены на продукты в сетях Шымкента: **${STORES.magnum}, ${STORES.gramad} и ${STORES.fmart}**. Рассказываем, откуда берутся данные и как мы делаем сравнение честным.`,
     },
     { type: 'h2', text: 'Откуда берутся цены' },
     {

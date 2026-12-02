@@ -12,13 +12,13 @@ export const post: Post = {
   authorId: 'editorial',
   category: 'prices',
   needsSnapshot: true,
-  title: 'Где дешевле продукты в Шымкенте: Arbuz, GraMad, Magnum Go и METRO',
+  title: 'Где дешевле продукты в Шымкенте: Magnum, Gramad и F-Mart',
   shortTitle: 'Где дешевле продукты в Шымкенте',
-  description: 'Сравниваем одинаковые товары в четырёх сетях Шымкента: кто чаще дешевле, насколько расходятся цены и как выбрать магазин под свой список.',
+  description: 'Сравниваем одинаковые товары в трёх сетях Шымкента: кто чаще дешевле, насколько расходятся цены и как выбрать магазин под свой список.',
   blocks: [
     {
       type: 'p',
-      text: `В Шымкенте больше миллиона жителей, и выбор, где покупать продукты, у них широкий: онлайн-доставка, гипермаркеты у трасс, оптовый METRO и супермаркеты у дома. Мы сравнили четыре сети, которые публикуют цены онлайн, — **${STORES.arbuz}, ${STORES.gramad}, ${STORES.magnumGo} и ${STORES.metro}**. Сравнивали только **одинаковые товары**: тот же бренд, тот же вес, разные ценники.`,
+      text: `В Шымкенте больше миллиона жителей, и выбор, где покупать продукты, у них широкий: большие супермаркеты, магазины у дома, базары и онлайн-доставка. Мы сравнили три сети, которые публикуют цены онлайн, — **${STORES.magnum}, ${STORES.gramad} и ${STORES.fmart}**. Сравнивали только **одинаковые товары**: тот же бренд, тот же вес, разные ценники.`,
     },
     { type: 'h2', text: 'Почему «средняя цена по сети» ничего не говорит' },
     {
@@ -37,10 +37,9 @@ export const post: Post = {
         title: 'Доля общих товаров, где сеть дешевле всех, %',
         unit: '%',
         bars: [
-          { label: STORES.metro, value: share(CHEAPEST_WINS.metro) },
+          { label: STORES.magnum, value: share(CHEAPEST_WINS.magnum) },
           { label: STORES.gramad, value: share(CHEAPEST_WINS.gramad) },
-          { label: STORES.magnumGo, value: share(CHEAPEST_WINS.magnumGo) },
-          { label: STORES.arbuz, value: share(CHEAPEST_WINS.arbuz) },
+          { label: STORES.fmart, value: share(CHEAPEST_WINS.fmart) },
         ],
         source: `Shymkent Market, ${fmt(CHEAPEST_WINS.total)} товаров в 2+ сетях, ${SNAPSHOT}`,
       },
@@ -84,6 +83,6 @@ export const post: Post = {
       title: 'Ограничения',
       text: 'В расчёт попали только онлайн-цены сетей и только позиции, для которых нашлась точная пара в другой сети. На полке конкретного магазина цена бывает иной, а акции обновляются еженедельно.',
     },
-    { type: 'sources', items: [SRC.statRegions, SRC.gramadWolt] },
+    { type: 'sources', items: [SRC.statRegions, SRC.gramadWolt, SRC.fmartSite] },
   ],
 }

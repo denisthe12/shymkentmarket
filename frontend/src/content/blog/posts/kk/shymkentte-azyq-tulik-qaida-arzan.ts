@@ -12,13 +12,13 @@ export const post: Post = {
   authorId: 'editorial',
   category: 'prices',
   needsSnapshot: true,
-  title: 'Шымкентте азық-түлік қай жерде арзан: төрт желіні салыстырамыз',
+  title: 'Шымкентте азық-түлік қай жерде арзан: үш желіні салыстырамыз',
   shortTitle: 'Шымкентте қай жерде арзан',
-  description: 'Шымкенттегі төрт желідегі бірдей тауарларды салыстырдық: қай желі жиі арзан, бағалар қаншаға ажырасады және дүкенді қалай таңдау керек.',
+  description: 'Шымкенттегі үш желідегі бірдей тауарларды салыстырдық: қай желі жиі арзан, бағалар қаншаға ажырасады және дүкенді қалай таңдау керек.',
   blocks: [
     {
       type: 'p',
-      text: `Шымкентте азық-түлікті қайдан алуға таңдау көп: онлайн жеткізу, гипермаркеттер, көтерме METRO және үй жанындағы супермаркеттер. Біз **${STORES.arbuz}, ${STORES.gramad}, ${STORES.magnumGo} және ${STORES.metro}** желілерін салыстырдық. Тек **бірдей тауарларды** алдық: бір бренд, бір салмақ, әртүрлі баға.`,
+      text: `Шымкентте азық-түлікті қайдан алуға таңдау көп: үлкен супермаркеттер, үй жанындағы дүкендер, базарлар және онлайн жеткізу. Біз **${STORES.magnum}, ${STORES.gramad} және ${STORES.fmart}** желілерін салыстырдық. Тек **бірдей тауарларды** алдық: бір бренд, бір салмақ, әртүрлі баға.`,
     },
     { type: 'h2', text: 'Қай желі жиі арзан' },
     {
@@ -32,10 +32,9 @@ export const post: Post = {
         title: 'Желі ең арзан болған ортақ тауарлар үлесі, %',
         unit: '%',
         bars: [
-          { label: STORES.metro, value: share(CHEAPEST_WINS.metro) },
+          { label: STORES.magnum, value: share(CHEAPEST_WINS.magnum) },
           { label: STORES.gramad, value: share(CHEAPEST_WINS.gramad) },
-          { label: STORES.magnumGo, value: share(CHEAPEST_WINS.magnumGo) },
-          { label: STORES.arbuz, value: share(CHEAPEST_WINS.arbuz) },
+          { label: STORES.fmart, value: share(CHEAPEST_WINS.fmart) },
         ],
         source: `Shymkent Market, ${SNAPSHOT}`,
       },
@@ -75,6 +74,6 @@ export const post: Post = {
       title: 'Шектеулер',
       text: 'Біз желілер онлайн жариялайтын бағаларды және сәйкестендіре алған тауарларды ғана салыстырамыз. Нақты дүкендегі баға өзгеше болуы мүмкін.',
     },
-    { type: 'sources', items: [SRC.statRegions, SRC.gramadWolt] },
+    { type: 'sources', items: [SRC.statRegions, SRC.gramadWolt, SRC.fmartSite] },
   ],
 }

@@ -40,7 +40,7 @@ export const post: Post = {
     },
     {
       type: 'p',
-      text: 'Мешки и большие упаковки выгодно брать в оптовых форматах — когда это окупается, мы считали в статье [METRO для семьи](/ru/blog/metro-optom-dlya-semi) и [сахар и мука мешками](/ru/blog/sahar-i-muka-meshkami).',
+      text: 'Мешки и большие упаковки выгодно брать в оптовых форматах — когда это окупается, мы считали в статье [покупки впрок для семьи](/ru/blog/pokupki-optom-dlya-semi) и [сахар и мука мешками](/ru/blog/sahar-i-muka-meshkami).',
     },
     { type: 'image', photo: 'dates-fruit' },
     { type: 'h2', text: 'Как не покупать лишнего' },

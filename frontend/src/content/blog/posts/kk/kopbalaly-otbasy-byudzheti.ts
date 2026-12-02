@@ -37,7 +37,7 @@ export const post: Post = {
     },
     {
       type: 'p',
-      text: 'Көтерме сатып алу қашан тиімді екенін [METRO-дан көтерме сатып алу](/kk/blog/metro-koterme-satyp-alu) мақаласында есептедік.',
+      text: 'Көтерме сатып алу қашан тиімді екенін [көтерме сатып алу](/kk/blog/koterme-satyp-alu) мақаласында есептедік.',
     },
     { type: 'image', photo: 'family-meal' },
     { type: 'h2', text: 'Ысырапты азайту' },

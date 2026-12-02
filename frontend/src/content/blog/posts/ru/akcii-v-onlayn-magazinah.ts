@@ -56,7 +56,7 @@ export const post: Post = {
     },
     {
       type: 'callout',
-      text: 'Больше привычек, которые помогают платить меньше, — в статье [как экономить на доставке продуктов](/ru/blog/kak-ekonomit-na-dostavke-produktov) и в сравнении [Arbuz или Magnum Go](/ru/blog/arbuz-ili-magnum-go).',
+      text: 'Больше привычек, которые помогают платить меньше, — в статье [как экономить на доставке продуктов](/ru/blog/kak-ekonomit-na-dostavke-produktov) и в сравнении [Magnum или F-Mart](/ru/blog/magnum-ili-f-mart).',
     },
     { type: 'sources', items: [SRC.protectRights] },
   ],
