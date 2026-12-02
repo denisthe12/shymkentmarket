@@ -25,6 +25,7 @@ const PageSchema = z.object({
   last: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   count: z.number().int().nonnegative(),
+  next: z.number().int().nonnegative().nullish(),
 })
 
 function required<T>(schema: z.ZodType<T>, value: unknown, field: string): T {

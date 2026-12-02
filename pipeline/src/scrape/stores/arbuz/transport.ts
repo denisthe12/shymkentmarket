@@ -94,8 +94,11 @@ export async function withArbuzSession<T>(
         response = await ready.fetch(url, {
           method: 'GET', headers: { accept: 'application/json' }, redirect: 'manual', signal,
         })
-      } catch {
+      } catch (error) {
         signal.throwIfAborted()
+        if (error instanceof Error && error.name === 'TimeoutError') {
+          throw new DOMException('Arbuz request timed out', 'TimeoutError')
+        }
         throw new Error('Arbuz transport failed')
       }
       const reject = (message: string) => {

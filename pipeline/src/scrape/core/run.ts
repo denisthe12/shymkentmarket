@@ -105,7 +105,7 @@ export async function runStore<T extends StoreTask, C>(module: StoreModule<T, C>
 
   // Recount: categories with a seed are re-run once; the rest fail right away.
   // With errors already counted the file is refused anyway, so no recount.
-  const rerun = errorCount > 0 ? [] : mismatched().filter(c => priority.has(c))
+  const rerun = errorCount > 0 || opts.recount === false ? [] : mismatched().filter(c => priority.has(c))
   for (const category of rerun) {
     const c = counts.get(category) as CategoryCount
     log(`category ${category}: seen ${c.seen} of total ${c.total}, recounting`)

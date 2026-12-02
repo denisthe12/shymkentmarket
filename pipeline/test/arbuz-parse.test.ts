@@ -166,7 +166,7 @@ describe('parseArbuzCatalogPage', () => {
     } }
     const parsed = parseArbuzCatalogPage({ data }, path)
     expect(parsed).toEqual({
-      categoryId: '19986', page: { current: 2, last: 7, count: 255, limit: 40 },
+      categoryId: '19986', page: { current: 2, last: 7, count: 255, limit: 40, next: 3 },
       rows: [{ kind: 'product', product: product() }, { kind: 'unavailable', sourceProductId: '9002' }],
     })
   })
