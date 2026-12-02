@@ -5,21 +5,21 @@ umask 077
 
 expected=${1:-}
 shift || exit 2
-mode=--manual-full
+mode=--manual-szpt
 resume_dir=
 if [[ ${1:-} == --resume ]]; then
   resume_dir=${2:-}
   [[ -n $resume_dir ]] || exit 2
   shift 2
-  mode=--manual-resume
+  mode=--szpt-resume
 fi
 if [[ ! $expected =~ ^[0-9a-f]{40}$ || $# -gt 3 || -n ${CI:-} ]]; then
   echo "Usage outside CI: bash scripts/arbuz-manual-run.sh <HEAD> [--resume /absolute/run-dir] [requests [pages/category [minutes]]]" >&2
   exit 2
 fi
-requests=${1:-1000}
-pages=${2:-100}
-minutes=${3:-90}
+requests=${1:-150}
+pages=${2:-30}
+minutes=${3:-20}
 for budget in "$requests" "$pages" "$minutes"; do
   if [[ ! $budget =~ ^[1-9][0-9]{0,3}$ ]]; then
     echo "Arbuz: budgets must be positive integers" >&2
@@ -38,11 +38,12 @@ if [[ ! -r node_modules/tsx/dist/loader.mjs ]]; then
   echo "Arbuz: install pipeline dependencies with pnpm install --frozen-lockfile" >&2
   exit 2
 fi
+node --import tsx src/cli/arbuz-manual.ts --check-szpt || exit $?
 run_parent=$(realpath -- "$HOME/tmp") || exit 2
-if [[ $mode == --manual-resume ]]; then
+if [[ $mode == --szpt-resume ]]; then
   run_dir=$(realpath -e -- "$resume_dir") || exit 2
   if [[ $run_dir != "$resume_dir" || ${run_dir%/*} != "$run_parent" ||
-        ${run_dir##*/} != arbuz-full-run-* || ! -d "$run_dir" || -L "$run_dir/checkpoint" ||
+        ${run_dir##*/} != arbuz-szpt-run-* || ! -d "$run_dir" || -L "$run_dir/checkpoint" ||
         $(stat -c '%a:%u' -- "$run_dir") != "700:$(id -u)" ]]; then
     echo "Arbuz: resume requires a private absolute run directory in $run_parent" >&2
     exit 2
@@ -52,12 +53,12 @@ if [[ $mode == --manual-resume ]]; then
     exit 2
   fi
 else
-  run_dir=$(mktemp -d -- "$run_parent/arbuz-full-run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX") || exit 2
+  run_dir=$(mktemp -d -- "$run_parent/arbuz-szpt-run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX") || exit 2
 fi
 exec {lock_fd}<"$run_dir" || exit 2
 flock -n "$lock_fd" || { echo "Arbuz: run directory is already locked" >&2; exit 2; }
-out="$run_dir/arbuz.json"
-if [[ $mode == --manual-resume ]]; then
+out="$run_dir/arbuz.szpt.candidate.json"
+if [[ $mode == --szpt-resume ]]; then
   meta=$(mktemp -- "$run_dir/resume-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX.metadata.txt") || exit 2
   log="${meta%.metadata.txt}.log"
 else
@@ -79,7 +80,7 @@ scraper_status=${statuses[0]}
 run_status=$scraper_status
 if (( run_status == 0 )); then
   if (( statuses[1] != 0 )) || [[ ! -f $out ]] ||
-     ! (cd -- "$run_dir" && sum=$(mktemp .arbuz-sha256.XXXXXXXX) && sha256sum -- arbuz.json >"$sum" && mv -fT -- "$sum" arbuz.json.sha256); then
+     ! (cd -- "$run_dir" && sum=$(mktemp .arbuz-sha256.XXXXXXXX) && sha256sum -- arbuz.szpt.candidate.json >"$sum" && mv -fT -- "$sum" arbuz.szpt.candidate.json.sha256); then
     run_status=1
   fi
 fi

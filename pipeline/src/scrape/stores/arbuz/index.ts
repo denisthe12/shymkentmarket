@@ -7,6 +7,8 @@ import { parseArbuzTree, type ArbuzCategory } from './tree.js'
 import { ArbuzParseError } from './parse.js'
 import { ArbuzAccessError, matchesArbuzCategory, readArbuzCatalogPage, withArbuzSession, type ArbuzGuestContext } from './transport.js'
 
+import type { checkedArbuzSzptScope, SzptCategoryLedger } from './szpt.js'
+
 type Task = { category: string; page: number }
 type Progress = { page: number; count: number; last: number; ids: Map<string, number> }
 class ArbuzDuplicateProductError extends Error {
@@ -16,7 +18,7 @@ class ArbuzDuplicateProductError extends Error {
 }
 
 export type ArbuzCompletedCategory = {
-  id: string; seen: number; total: number; pages: number; attempts: number; products: SourceProduct[]
+  id: string; seen: number; total: number; pages: number; attempts: number; products: SourceProduct[]; szpt?: SzptCategoryLedger
 }
 export type ArbuzCategoryFailure = { id: string; page: number; kind: 'local' | 'access' | 'global'; status?: number; retryAt?: number }
 
@@ -34,6 +36,7 @@ type CatalogueOptions = {
   limits: StoreLimits
   maxPages?: number
   maxRequests?: number
+  szpt?: typeof checkedArbuzSzptScope
   manual?: {
     complete(category: ArbuzCompletedCategory): void
     failure(failure: ArbuzCategoryFailure): void
@@ -49,8 +52,10 @@ const DEFAULT_PAGES = 100
 
 function createArbuzModule(
   scope: readonly ArbuzScopeEntry[], tree: readonly ArbuzCategory[], signal: AbortSignal, options: CatalogueOptions,
+  szpt?: ReturnType<typeof checkedArbuzSzptScope>,
 ) {
   assertArbuzScope(scope, tree)
+  if (szpt && scope.some(({ id }) => !szpt.allows(id))) throw new Error('Arbuz: seed outside SZPT scope')
   const byId = new Map(scope.map(category => [category.id, category]))
   const positions = new Map(scope.map(({ id }, i) => [id, i + 1]))
   const progress = new Map<string, Progress>()
@@ -61,6 +66,7 @@ function createArbuzModule(
   const maxRequests = options.maxRequests ?? Number.MAX_SAFE_INTEGER
   const categoryProducts: SourceProduct[] = []
   let categoryStartRequests = 0
+  let ledger: SzptCategoryLedger | undefined
   const module: StoreModule<Task> = {
     storeCode: 'ARBUZ', city: 'Almaty', limits: options.limits,
     seeds: () => scope.map(({ id }) => ({ category: id, page: 1 })),
@@ -96,9 +102,10 @@ function createArbuzModule(
     if (task.page === 1) {
       categoryStartRequests = http.stats().requests
       categoryProducts.length = 0
+      ledger = szpt && { unavailable: 0, invalidKg: 0, excluded: 0, unknown: {}, drift: szpt.unknownLeaves }
       options.onCategory?.('start', category, position, scope.length)
     }
-    const result = await readArbuzCatalogPage(http, category.id, task.page, category.path, signal)
+    const result = await readArbuzCatalogPage(http, category.id, task.page, category.path, signal, Boolean(szpt))
     const page = result.page
     if (!matchesArbuzCategory(category.id, result.categoryId) || !page || page.current !== task.page || page.limit !== PAGE_SIZE) {
       throw new Error('Arbuz: unexpected category or page metadata')
@@ -128,7 +135,21 @@ function createArbuzModule(
       const firstPage = state.ids.get(id)
       if (firstPage !== undefined) throw new ArbuzDuplicateProductError(id, firstPage)
       state.ids.set(id, current)
-      if (row.kind === 'product') products.push(resolveArbuzProductPath(row.product, category, tree))
+      if (row.kind !== 'product') {
+        if (ledger) {
+          if (row.kind === 'invalid-kg') ledger.invalidKg++
+          else ledger.unavailable++
+        }
+        continue
+      }
+      if (!ledger || !szpt) {
+        products.push(resolveArbuzProductPath(row.product, category, tree))
+        continue
+      }
+      const result = szpt.classify(row.product, category.id)
+      if (result === 'excluded') ledger.excluded++
+      else if ('unknown' in result) ledger.unknown[result.unknown] = (ledger.unknown[result.unknown] ?? 0) + 1
+      else products.push(result)
     }
     state.page = current
     progress.set(category.id, state)
@@ -145,7 +166,7 @@ function createArbuzModule(
       if (!hasMore) {
         signal.throwIfAborted()
         options.manual.complete({ id: category.id, seen: state.ids.size, total: count, pages: current,
-          attempts: http.stats().requests - categoryStartRequests, products: [...categoryProducts] })
+          attempts: http.stats().requests - categoryStartRequests, products: [...categoryProducts], ...(ledger && { szpt: ledger }) })
       }
     }
     if (!hasMore) options.onCategory?.('end', category, position, scope.length)
@@ -169,7 +190,7 @@ export async function runArbuz(
   return withArbuzSession(() => { provider = create(); return provider }, async ({ signal, transport }) => {
     const tree = parseArbuzTree(provider.catalogueHtml())
     const selected = typeof scope === 'function' ? scope(tree) : scope
-    const { module, totals } = createArbuzModule(selected, tree, signal, options)
+    const { module, totals } = createArbuzModule(selected, tree, signal, options, options.szpt?.(tree, run.log ?? console.error))
     const file = await runStore(module, {
       ...run, ...transport, recount: false, followUpsFirst: true,
       http: { ...transport.http, retries: 0, ...(options.manual ? { retryDelaysMs: [5_000, 60_000], maxDelayMs: 120_000 } : {}) },

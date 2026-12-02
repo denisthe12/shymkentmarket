@@ -3,7 +3,7 @@ import { SourceProductSchema, type SourceProduct } from '../../../types.js'
 
 export type ArbuzProductResult =
   | { kind: 'product'; product: SourceProduct }
-  | { kind: 'unavailable'; sourceProductId: string }
+  | { kind: 'unavailable' | 'invalid-kg'; sourceProductId: string }
 
 export class ArbuzParseError extends Error {
   constructor(readonly field: string, readonly row?: number, readonly unitDetails?: string) {
@@ -70,7 +70,7 @@ function unitError(field: 'isWeighted' | 'measure', id: string, measure: unknown
   return new ArbuzParseError(field, undefined, `id=${safeId}, measure=${safeMeasure}, isWeighted=${safeFlag}`)
 }
 
-export function parseArbuzProduct(input: unknown, categoryPath: readonly string[]): ArbuzProductResult {
+export function parseArbuzProduct(input: unknown, categoryPath: readonly string[], countInvalidKg = false): ArbuzProductResult {
   const raw = required(ObjectSchema, input, 'product')
   const sourceProductId = required(IdSchema, raw.id, 'id')
   const isAvailable = required(z.boolean(), raw.isAvailable, 'isAvailable')
@@ -82,6 +82,7 @@ export function parseArbuzProduct(input: unknown, categoryPath: readonly string[
   const previous = MoneySchema.safeParse(raw.pricePrevious)
   const { isWeighted, measure } = raw
   if (typeof isWeighted !== 'boolean') throw unitError('isWeighted', sourceProductId, measure, isWeighted)
+  if (countInvalidKg && measure === 'кг' && !isWeighted) return { kind: 'invalid-kg', sourceProductId }
   // Arbuz's card displays priceActual per measure. isWeighted controls quantity behavior.
   if (measure !== 'шт' && !(measure === 'кг' && isWeighted)) {
     throw unitError('measure', sourceProductId, measure, isWeighted)
@@ -124,7 +125,7 @@ export type ArbuzCatalogPage = {
   rows: ArbuzProductResult[]
 }
 
-export function parseArbuzCatalogPage(input: unknown, categoryPath: readonly string[]): ArbuzCatalogPage {
+export function parseArbuzCatalogPage(input: unknown, categoryPath: readonly string[], countInvalidKg = false): ArbuzCatalogPage {
   const root = required(ObjectSchema, input, 'catalog')
   const data = required(ObjectSchema, root.data, 'data')
   const products = required(ObjectSchema, data.products, 'data.products')
@@ -134,7 +135,7 @@ export function parseArbuzCatalogPage(input: unknown, categoryPath: readonly str
   if (products.page !== undefined) result.page = required(PageSchema, products.page, 'data.products.page')
   result.rows = items.map((item, row) => {
     try {
-      return parseArbuzProduct(item, categoryPath)
+      return parseArbuzProduct(item, categoryPath, countInvalidKg)
     } catch (error) {
       if (error instanceof ArbuzParseError) throw new ArbuzParseError(error.field, row, error.unitDetails)
       throw error

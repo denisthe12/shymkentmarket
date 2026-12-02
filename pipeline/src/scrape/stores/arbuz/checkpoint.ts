@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { SourceProductSchema, type SourceFile } from '../../../types.js'
 import type { ArbuzCategoryFailure, ArbuzCompletedCategory } from './index.js'
+import { SzptCategoryLedger } from './szpt.js'
 import type { ArbuzScopeEntry } from './scope.js'
 
 const VERSION = 1
@@ -18,10 +19,10 @@ const Failure = z.strictObject({
 })
 const Completed = z.strictObject({
   id: z.string(), seen: integer, total: integer, pages: integer.min(1).max(200),
-  attempts: integer.min(1).max(2000), products: z.array(SourceProductSchema), capturedAt: z.string().datetime(),
+  attempts: integer.min(1).max(2000), szpt: SzptCategoryLedger.optional(), products: z.array(SourceProductSchema), capturedAt: z.string().datetime(),
 })
 const Manifest = z.strictObject({
-  version: z.literal(VERSION), head: z.string().regex(/^[a-f0-9]{40}$/), scopeSha256: sha,
+  version: z.literal(VERSION), identity: z.string().optional(), head: z.string().regex(/^[a-f0-9]{40}$/), scopeSha256: sha,
   scope: z.array(z.strictObject({ id: z.string(), path: z.array(z.string()) })), createdAt: z.string().datetime(),
 })
 
@@ -66,7 +67,7 @@ function read<T>(folder: string, name: string, schema: z.ZodType<T>): T | undefi
 }
 
 export function openArbuzCheckpoint(
-  runDir: string, scope: readonly ArbuzScopeEntry[], head: string, resume: boolean,
+  runDir: string, scope: readonly ArbuzScopeEntry[], head: string, resume: boolean, identity?: string,
 ) {
   const folder = join(runDir, 'checkpoint')
   const previous = ensurePrivate(folder, true)
@@ -78,12 +79,14 @@ export function openArbuzCheckpoint(
     sync(runDir)
   }
   const plan = scope.map(({ id, path }) => ({ id, path: [...path] }))
-  const scopeSha256 = digest(JSON.stringify(plan))
+  const scopeSha256 = digest(JSON.stringify(identity === undefined ? plan : [plan, identity]))
   const manifest = previous ? read(folder, 'manifest.json', Manifest) : Manifest.parse({
-    version: VERSION, head, scope: plan, scopeSha256, createdAt: new Date().toISOString(),
+    version: VERSION, head, identity, scope: plan, scopeSha256, createdAt: new Date().toISOString(),
   })
-  if (!manifest || (manifest.head !== head && manifest.head !== COMPATIBLE_V1_ORIGIN) || manifest.scopeSha256 !== scopeSha256 ||
-      digest(JSON.stringify(manifest.scope)) !== scopeSha256) {
+  if (!manifest || manifest.identity !== identity ||
+      (manifest.head !== head && !(identity === undefined && manifest.head === COMPATIBLE_V1_ORIGIN)) ||
+      manifest.scopeSha256 !== scopeSha256 ||
+      digest(JSON.stringify(identity === undefined ? manifest.scope : [manifest.scope, identity])) !== scopeSha256) {
     throw new Error('Arbuz: checkpoint HEAD or ordered scope mismatch')
   }
   if (!previous) atomicJson(folder, 'manifest.json', manifest)
@@ -100,7 +103,14 @@ export function openArbuzCheckpoint(
   const accessStop = z.strictObject({ at: z.string().datetime() })
   let blocked = Boolean(read(folder, 'access-stop.json', accessStop))
 
+  const sum = (items: Record<string, number>) => Object.values(items).reduce((a,b) => a + b, 0)
   function validate(entry: ArbuzScopeEntry, cat: z.infer<typeof Completed>): void {
+    const ledger = cat.szpt
+    if (Boolean(ledger) !== (identity !== undefined) ||
+        (ledger && (cat.products.length + ledger.unavailable + ledger.excluded + ledger.invalidKg + sum(ledger.unknown) !== cat.seen ||
+          cat.products.some(product => product.rawPayload.categoryId !== entry.id)))) {
+      throw new Error(`Arbuz: invalid SZPT ledger for category ${entry.id}`)
+    }
     if (cat.id !== entry.id || cat.seen !== cat.total || cat.attempts < cat.pages ||
         cat.pages !== Math.max(1, Math.ceil(cat.total / 40)) || cat.products.length > cat.seen ||
         new Set(cat.products.map(product => product.sourceProductId)).size !== cat.products.length ||
@@ -150,6 +160,9 @@ export function openArbuzCheckpoint(
     let pages = 0
     let requests = 0
     const timestamps: string[] = []
+    const drift = new Set<string>()
+    const unknown = new Map<string, number>()
+    let invalidKg = 0, excluded = 0, unavailable = 0, unknownCount = 0
     for (const { id } of scope) {
       const cat = completed.get(id)
       if (!cat) continue
@@ -162,10 +175,29 @@ export function openArbuzCheckpoint(
       stats[`cat.${id}.available`] = cat.products.length
       stats[`cat.${id}.unavailable`] = cat.seen - cat.products.length
       stats[`cat.${id}.pages`] = cat.pages
+      if (cat.szpt) {
+        const ledger = cat.szpt
+        const unseen = sum(ledger.unknown)
+        for (const id of ledger.drift) drift.add(id)
+        for (const [leaf, count] of Object.entries(ledger.unknown)) unknown.set(leaf, (unknown.get(leaf) ?? 0) + count)
+        invalidKg += ledger.invalidKg
+        excluded += ledger.excluded
+        unknownCount += unseen
+        unavailable += ledger.unavailable
+        stats[`cat.${id}.unavailable`] = ledger.unavailable
+        stats[`cat.${id}.filtered`] = ledger.invalidKg + ledger.excluded + unseen
+        stats[`cat.${id}.invalidKg`] = ledger.invalidKg
+        stats[`cat.${id}.excluded`] = ledger.excluded
+        stats[`cat.${id}.unknownLeafProducts`] = unseen
+      }
       for (const product of cat.products) {
         if (!products.has(product.sourceProductId)) products.set(product.sourceProductId, product)
       }
     }
+    if (identity !== undefined) Object.assign(stats, { scopeMode: 'arbuz-szpt', invalidKg, excluded, unavailable,
+      unknownLeafProducts: unknownCount, unknownLeaves: [...drift].sort().join(','),
+      unknown_count_unavailable: [...drift].filter(id => !unknown.get(id)).sort().join(','),
+      availableBeforeFilter: available + invalidKg + excluded + unknownCount })
     timestamps.sort()
     Object.assign(stats, { requests, retries: requests - pages, tasks: pages, available,
       duplicates: available - products.size, scopeSha256, checkpointOriginHead: originHead, captureStartedAt: timestamps[0] ?? manifest!.createdAt })
@@ -174,6 +206,7 @@ export function openArbuzCheckpoint(
   }
 
   return {
+    scopeSha256,
     get blocked() { return blocked },
     get retryAt() { return Math.max(0, ...[...failures.values()].map(failure => failure.retryAt ?? 0)) },
     unfinished: () => scope.filter(({ id }) => !completed.has(id)),

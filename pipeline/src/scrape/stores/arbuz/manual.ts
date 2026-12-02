@@ -1,16 +1,18 @@
 import { lstatSync, realpathSync, unlinkSync } from 'node:fs'
 import { basename, isAbsolute, join, relative } from 'node:path'
 import { REPO_ROOT } from '../../../paths.js'
+import { readSourceFile } from '../../../source-file.js'
 import { acceptScrape } from '../../accept.js'
 import type { RunOptions } from '../../core/store.js'
 import { openArbuzCheckpoint } from './checkpoint.js'
 import { ARBUZ_LIMITS, isArbuzAccessFailure, runArbuz } from './index.js'
 import { ARBUZ_FULL_SCOPE } from './scope.inventory.js'
 import { assertArbuzCoverage, checkedArbuzFullScope } from './scope.js'
+import { ARBUZ_SZPT_IDENTITY, ARBUZ_SZPT_SCOPE, assertArbuzSzptCoverage, checkedArbuzSzptScope } from './szpt.js'
 
-export function manualArbuzBudgets(args: string[], resume = false) {
+export function manualArbuzBudgets(args: string[], resume = false, szpt = false) {
   const ceilings = [2_000, 200, 120]
-  const floors = [resume ? 1 : ARBUZ_FULL_SCOPE.length, 1, 1]
+  const floors = [resume ? 1 : (szpt ? ARBUZ_SZPT_SCOPE : ARBUZ_FULL_SCOPE).length, 1, 1]
   const names = ['request budget', 'pages per category', 'wall minutes']
   if (args.length !== names.length) throw new Error('Arbuz: expected request budget, pages per category and wall minutes')
   const [maxRequests, maxPages, minutes] = args.map((raw, i) => {
@@ -23,9 +25,10 @@ export function manualArbuzBudgets(args: string[], resume = false) {
   return { maxRequests, maxPages, minutes }
 }
 
-export function manualArbuzOutput(raw: string | undefined, resume = false): string {
-  if (!raw || !isAbsolute(raw) || !/^arbuz-full-run-[A-Za-z0-9.-]+$/.test(basename(raw))) {
-    throw new Error('Arbuz: SOURCES_DIR must be an absolute isolated arbuz-full-run-* directory')
+export function manualArbuzOutput(raw: string | undefined, resume = false, szpt = false): string {
+  const name = szpt ? /^arbuz-szpt-run-[A-Za-z0-9.-]+$/ : /^arbuz-full-run-[A-Za-z0-9.-]+$/
+  if (!raw || !isAbsolute(raw) || !name.test(basename(raw))) {
+    throw new Error('Arbuz: SOURCES_DIR must be an absolute isolated run directory for this scope')
   }
   const folder = realpathSync(raw)
   const info = lstatSync(folder)
@@ -34,7 +37,7 @@ export function manualArbuzOutput(raw: string | undefined, resume = false): stri
       !info.isDirectory() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()) {
     throw new Error('Arbuz: SOURCES_DIR must be a private real directory outside the checkout')
   }
-  const path = join(folder, 'arbuz.json')
+  const path = join(folder, szpt ? 'arbuz.szpt.candidate.json' : 'arbuz.json')
   for (const file of [path, path + '.tmp']) {
     const present = lstatSync(file, { throwIfNoEntry: false })
     if (present && (!present.isFile() || present.nlink !== 1 || present.uid !== info.uid ||
@@ -48,32 +51,38 @@ export function manualArbuzOutput(raw: string | undefined, resume = false): stri
 export async function collectManualArbuz(
   create: Parameters<typeof runArbuz>[0], directory: string | undefined,
   budgets: ReturnType<typeof manualArbuzBudgets>, signal: AbortSignal, log: (message: string) => void,
-  clock?: RunOptions['clock'], options?: { head: string; resume: boolean },
+  clock?: RunOptions['clock'], options?: { head: string; resume: boolean; szpt?: boolean },
 ) {
   if (!options || !/^[0-9a-f]{40}$/.test(options.head)) throw new Error('Arbuz: exact HEAD is required')
-  const out = manualArbuzOutput(directory, options.resume)
-  const checkpoint = openArbuzCheckpoint(directory!, ARBUZ_FULL_SCOPE, options.head, options.resume)
+  const scope = options.szpt ? ARBUZ_SZPT_SCOPE : ARBUZ_FULL_SCOPE
+  const out = manualArbuzOutput(directory, options.resume, options.szpt)
+  const checkpoint = openArbuzCheckpoint(directory!, scope, options.head, options.resume,
+    options.szpt ? ARBUZ_SZPT_IDENTITY : undefined)
+  const assertCoverage = options.szpt
+    ? (file: ReturnType<typeof checkpoint.assemble>) => assertArbuzSzptCoverage(file, checkpoint.scopeSha256)
+    : (file: ReturnType<typeof checkpoint.assemble>) => assertArbuzCoverage(file, scope, true, true)
   const started = performance.now()
   const pending = checkpoint.unfinished()
   const report = (status: 'PASS' | 'FAIL', products: number) => log(
-    `${status} categories=${checkpoint.status().completed.length}/${ARBUZ_FULL_SCOPE.length} ` +
+    `${status} categories=${checkpoint.status().completed.length}/${scope.length} ` +
     `products=${products} elapsedMs=${Math.round(performance.now() - started)} output=${out}`,
   )
   try {
     if (checkpoint.blocked) throw new Error('Arbuz: checkpoint has an unresolved source access refusal; resume stopped before network')
     if (checkpoint.retryAt > (clock?.now() ?? Date.now())) throw new Error('Arbuz: source Retry-After is still active')
     if (options.resume && lstatSync(out + '.tmp', { throwIfNoEntry: false })) unlinkSync(out + '.tmp')
+    if (options.szpt && lstatSync(out, { throwIfNoEntry: false })) assertCoverage(readSourceFile(out))
     if (pending.length > budgets.maxRequests) throw new Error('Arbuz: request budget cannot cover pending category seeds')
     if (pending.length) {
       const file = await runArbuz(create, tree => {
-        checkedArbuzFullScope(tree)
+        if (!options.szpt) checkedArbuzFullScope(tree)
         return pending
       }, {
-        ...budgets, limits: ARBUZ_LIMITS,
+        ...budgets, limits: ARBUZ_LIMITS, szpt: options.szpt ? checkedArbuzSzptScope : undefined,
         manual: { complete: checkpoint.complete, failure: checkpoint.failure, log },
-        onCategory(phase, scope) {
-          const position = ARBUZ_FULL_SCOPE.findIndex(({ id }) => scope.id === id) + 1
-          log(`[${position}/${ARBUZ_FULL_SCOPE.length}] ${phase} ${scope.id} ${JSON.stringify(scope.path.join(' / '))}`)
+        onCategory(phase, entry) {
+          const position = scope.findIndex(({ id }) => entry.id === id) + 1
+          log(`[${position}/${scope.length}] ${phase} ${entry.id} ${JSON.stringify(entry.path.join(' / '))}`)
         },
         onPage(page) {
           log(`[${page.category}] page ${page.page}/${page.last} next=${page.next ?? 'none'} total=${page.count} ` +
@@ -85,7 +94,7 @@ export async function collectManualArbuz(
     signal.throwIfAborted()
     const file = checkpoint.assemble()
     checkpoint.removePartial()
-    acceptScrape(out, file, candidate => assertArbuzCoverage(candidate, ARBUZ_FULL_SCOPE, true, true))
+    acceptScrape(out, file, assertCoverage)
     report('PASS', file.products.length)
   } catch (error) {
     if (isArbuzAccessFailure(error)) checkpoint.stopAccess()

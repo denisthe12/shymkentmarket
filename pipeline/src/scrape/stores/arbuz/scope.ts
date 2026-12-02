@@ -59,7 +59,7 @@ export function resolveArbuzProductPath(
   return { ...product, sourceCategoryPath: [...first.path] }
 }
 
-export function assertArbuzCoverage(file: SourceFile, scope: readonly ArbuzScopeEntry[], confirmed: boolean, allowRetries = false): void {
+export function assertArbuzCoverage(file: SourceFile, scope: readonly ArbuzScopeEntry[], confirmed: boolean, allowRetries = false, countExcluded = false): void {
   assertArbuzFullScope(confirmed)
   const retries = file.sourceStats.retries
   if (!scope.length || new Set(scope.map(category => category.id)).size !== scope.length ||
@@ -76,8 +76,10 @@ export function assertArbuzCoverage(file: SourceFile, scope: readonly ArbuzScope
     const ready = file.sourceStats[`cat.${id}.available`]
     const missing = file.sourceStats[`cat.${id}.unavailable`]
     const pages = file.sourceStats[`cat.${id}.pages`]
-    if (typeof total !== 'number' || total < 0 || !Number.isSafeInteger(total) || seen !== total ||
-        typeof ready !== 'number' || ready < 0 || !Number.isSafeInteger(ready) || missing !== total - ready ||
+    const filtered = countExcluded ? file.sourceStats[`cat.${id}.filtered`] : 0
+    if (typeof filtered !== 'number' || !Number.isSafeInteger(filtered) || filtered < 0 ||
+        typeof total !== 'number' || total < 0 || !Number.isSafeInteger(total) || seen !== total ||
+        typeof ready !== 'number' || ready < 0 || !Number.isSafeInteger(ready) || missing !== total - ready - filtered ||
         ready > total || pages !== Math.max(1, Math.ceil(total / 40))) {
       throw new Error('Arbuz: incomplete category coverage')
     }

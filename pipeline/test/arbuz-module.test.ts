@@ -10,6 +10,13 @@ import { ARBUZ_FULL_SCOPE, ARBUZ_TREE_INVENTORY } from '../src/scrape/stores/arb
 import type { ArbuzCategory } from '../src/scrape/stores/arbuz/tree.js'
 import { collectManualArbuz, manualArbuzBudgets, manualArbuzOutput } from '../src/scrape/stores/arbuz/manual.js'
 import { parseArbuzTree } from '../src/scrape/stores/arbuz/tree.js'
+import { DEFAULT_PUBLISH_CATEGORIES } from '../src/mapping/scope.js'
+import { openArbuzCheckpoint } from '../src/scrape/stores/arbuz/checkpoint.js'
+import { parseArbuzProduct } from '../src/scrape/stores/arbuz/parse.js'
+import {
+  ARBUZ_SZPT_EXCLUDED, ARBUZ_SZPT_IDENTITY, ARBUZ_SZPT_SCOPE, assertArbuzSzptCoverage,
+  assertArbuzSzptDrift, assertArbuzSzptPublication, checkedArbuzSzptScope,
+} from '../src/scrape/stores/arbuz/szpt.js'
 import { SourceFileSchema } from '../src/types.js'
 
 const category = ARBUZ_SCOPE[0]
@@ -466,5 +473,146 @@ describe('Arbuz PART_04', () => {
     for (const args of [['148', '100', '90'], ['2001', '100', '90'], ['200', '201', '90'], ['200', '100', '121']]) {
       expect(() => manualArbuzBudgets(args)).toThrow(/invalid/)
     }
+  })
+})
+
+describe('Arbuz SZPT candidate', () => {
+  const [first, second] = ARBUZ_SZPT_SCOPE
+  if (!first || !second) throw new Error('missing fixture categories')
+  const planned = new Map(ARBUZ_SZPT_SCOPE.map(leaf => [leaf.id, leaf]))
+  const unknown = { id: '999001', parentId: first.parentId, path: [...first.path.slice(0,-1), 'Новый лист'] }
+  const unrelated = { id: '999002', parentId: null, path: ['Новый другой корень'] }
+  const log = () => {}
+  const head = 'b'.repeat(40)
+
+  it('pins the 19 leaves and all 12 potential slugs, keeping the three mixed paths unresolved', () => {
+    expect(ARBUZ_SZPT_SCOPE).toHaveLength(19)
+    expect(planned.size).toBe(19)
+    expect([...new Set(ARBUZ_SZPT_SCOPE.flatMap(leaf => [...leaf.slugs]))].sort())
+      .toEqual([...DEFAULT_PUBLISH_CATEGORIES].sort())
+    expect(ARBUZ_SZPT_SCOPE.filter(leaf => leaf.slugs.length > 1).map(leaf => leaf.id)).toEqual(['19986', '225245', '224402'])
+    expect(ARBUZ_SZPT_EXCLUDED.map(x => x.id)).toEqual(expect.arrayContaining(['225443', '225606', '224710', '225504']))
+    expect(checkedArbuzSzptScope(ARBUZ_TREE_INVENTORY, log).unknownLeaves).toEqual([])
+  })
+
+  it('blocks missing, moved, duplicate and newly non-leaf scope entries, and tolerates changes elsewhere', () => {
+    const tree = ARBUZ_TREE_INVENTORY
+    const removed = tree.filter(row => row.id !== first.id)
+    for (const broken of [
+      removed,
+      [...removed, { ...first, path: ['Скидки', 'Новый путь'] }],
+      [...tree, first],
+      [...tree, { ...unknown, parentId: first.id, path: [...first.path, 'Подкатегория'] }],
+    ]) expect(() => checkedArbuzSzptScope(broken, log)).toThrow(/selected leaf/)
+    const messages = vi.fn()
+    const drift = checkedArbuzSzptScope([...tree, unknown, unrelated], messages)
+    expect(drift.unknownLeaves).toEqual([unknown.id])
+    expect(messages).toHaveBeenCalledWith(expect.stringContaining(unknown.id))
+    expect(messages).toHaveBeenCalledWith(expect.stringContaining('informational'))
+    const product = parseArbuzProduct(item('1', { catalogId: '20050', parentCatalogId: '226103', barcode: '0001234567890' }), first.path)
+    if (product.kind !== 'product') throw new Error('invalid fixture')
+    expect(drift.classify(product.product, first.id)).toMatchObject({
+      sourceProductId: '1', rawPayload: { catalogId: '20050', parentCatalogId: '226103', barcode: '0001234567890', categoryId: first.id },
+    })
+    expect(drift.classify({ ...product.product, rawPayload: { catalogId: '225444' } }, first.id)).toBe('excluded')
+    expect(drift.classify({ ...product.product, rawPayload: { parentCatalogId: unknown.id } }, first.id))
+      .toEqual({ unknown: unknown.id })
+  })
+
+  it('checks the measured denominator, with equality at 10% and no zero for missing volume', () => {
+    expect(() => assertArbuzSzptDrift(10, 100, '')).not.toThrow()
+    expect(() => assertArbuzSzptDrift(11, 100, '')).toThrow(/10%/)
+    expect(() => assertArbuzSzptDrift(0, 100, unknown.id)).toThrow(/unknown_count_unavailable/)
+  })
+
+  it('collects only the selected leaves, counts each skip and preserves dedup after resume', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'arbuz-szpt-run-test-'))
+    const nodes = treeMarkup([...ARBUZ_TREE_INVENTORY, unknown])
+    const supplied = (id: string, page: number) => {
+      const leaf = planned.get(id)
+      if (!leaf) throw new Error('unexpected catalogue seed')
+      const count = leaf.minimum + (id === first.id ? 4 : 0)
+      const data = Array.from({ length: Math.min(40, count - (page - 1) * 40) }, (_, i) => {
+        if (page === 1 && i === 0 && (id === first.id || id === second.id)) return item('shared', {
+          isWeighted: true, measure: 'кг', priceActual: 948.6, pricePrevious: 1139.1, barcode: '0001234567890',
+        })
+        if (id === first.id && page === 1 && i === 1) return item('kg', { measure: 'кг' })
+        if (id === first.id && page === 1 && i === 2) return item('excluded', { catalogId: '225444' })
+        if (id === first.id && page === 1 && i === 3) return item('drift', { parentCatalogId: unknown.id })
+        if (id === first.id && page === 1 && i === 4) return item('unavailable', { isAvailable: false })
+        return item(`${id}-${page}-${i}`, { barcode: '123' })
+      })
+      return frame(id, page, count, data)
+    }
+    const runOptions = { head, resume: false, szpt: true }
+    const budgets = manualArbuzBudgets(['150','30','20'], false, true)
+    try {
+      const firstRun = context((id, page) => supplied(id, page), nodes)
+      const fetchImpl = firstRun.fetch.getMockImplementation()!
+      firstRun.fetch.mockImplementation((input, init) => String(input).includes('/' + first.id + '?')
+        ? Promise.resolve(Response.json(frame(first.id, 1, 1, [item('bad', { priceActual: 0 })])))
+        : fetchImpl(input, init))
+      const signal = new AbortController().signal
+      await expect(collectManualArbuz(() => firstRun, folder, budgets, signal, log, fakeClock(), runOptions)).rejects.toThrow()
+      const out = manualArbuzOutput(folder, true, true)
+      expect(existsSync(out)).toBe(false)
+      expect(SourceFileSchema.safeParse(JSON.parse(readFileSync(join(folder, 'arbuz.partial.json'), 'utf8'))).success).toBe(false)
+      expect([...new Set(firstRun.fetch.mock.calls.map(([url]) => new URL(String(url)).pathname.split('/').at(-1)))]).toEqual([...planned.keys()])
+      const finish = context(supplied, nodes)
+      await collectManualArbuz(() => finish, folder, budgets, signal, log, fakeClock(), { ...runOptions, resume: true })
+      expect(finish.fetch.mock.calls.every(([url]) => String(url).includes('/' + first.id + '?'))).toBe(true)
+      const file = SourceFileSchema.parse(JSON.parse(readFileSync(out, 'utf8')))
+      expect(file.sourceStats).toMatchObject({ categories: 19, unavailable: 1, invalidKg: 1, excluded: 1, unknownLeafProducts: 1, duplicates: 1 })
+      expect(file.products.find(product => product.sourceProductId === 'shared')).toMatchObject({
+        price: 949, oldPrice: 1139, rawPayload: { categoryId: first.id, priceUnit: 'kg', barcode: '0001234567890' },
+      })
+      expect(file.products.find(product => product.sourceProductId === `${first.id}-1-5`)?.rawPayload.barcode).toBeNull()
+      const hash = String(file.sourceStats.scopeSha256)
+      expect(() => assertArbuzSzptCoverage(file, hash)).not.toThrow()
+      expect(() => assertArbuzSzptCoverage({ ...file, products: [] }, hash)).toThrow()
+      expect(() => assertArbuzSzptCoverage(file, 'wrong')).toThrow(/incompatible/)
+      expect(() => assertArbuzSzptCoverage({ ...file, sourceStats: {
+        ...file.sourceStats, unknown_count_unavailable: unknown.id,
+      } }, hash)).toThrow(/unknown_count_unavailable/)
+      expect(() => assertArbuzSzptPublication(file, new Set(DEFAULT_PUBLISH_CATEGORIES))).toThrow(/origin/)
+      expect(() => assertArbuzSzptPublication({ ...file, city: 'Shymkent' }, new Set(['milk']))).toThrow(/slug/)
+      const smaller = file.products.slice(0, Math.floor(file.products.length * 0.89))
+      const prior = readFileSync(out)
+      expect(() => acceptScrape(out, { ...file, products: smaller, sourceStats: {
+        ...file.sourceStats, duplicates: Number(file.sourceStats.available) - smaller.length,
+      } }, value => assertArbuzSzptCoverage(value, hash))).toThrow(/drop above/)
+      expect(readFileSync(out)).toEqual(prior)
+      expect(() => openArbuzCheckpoint(folder, ARBUZ_SZPT_SCOPE, 'c'.repeat(40), true, ARBUZ_SZPT_IDENTITY)).toThrow(/HEAD/)
+      expect(() => openArbuzCheckpoint(folder, ARBUZ_SZPT_SCOPE, head, true, ARBUZ_SZPT_IDENTITY.replace('Almaty','Shymkent'))).toThrow(/scope/)
+    } finally { rmSync(folder, { recursive: true, force: true }) }
+  }, 20000)
+
+  it('refuses low volumes and a legacy checkpoint even when its leaves happen to match', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'arbuz-szpt-run-test-'))
+    const old = mkdtempSync(join(tmpdir(), 'arbuz-szpt-run-test-'))
+    const signal = new AbortController().signal
+    try {
+      openArbuzCheckpoint(old, ARBUZ_SZPT_SCOPE, head, false)
+      const provider = context((id, page) => frame(id, page, 1, [item(id)]), treeMarkup(ARBUZ_TREE_INVENTORY))
+      const budgets = manualArbuzBudgets(['150','30','20'], false, true)
+      const create = vi.fn(() => provider)
+      await expect(collectManualArbuz(create, old, budgets, signal, log, fakeClock(),
+        { head, resume: true, szpt: true })).rejects.toThrow(/scope/)
+      expect(create).not.toHaveBeenCalled()
+      await expect(collectManualArbuz(create, folder, budgets, signal, log, fakeClock(),
+        { head, resume: false, szpt: true })).rejects.toThrow(/below minimum/)
+      expect(existsSync(manualArbuzOutput(folder, false, true))).toBe(false)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+      rmSync(old, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['--manual-szpt', '--szpt-resume', '--check-szpt', '--manual-full'])('closes the operator entry point before network (%s)', mode => {
+    const cli = spawnSync(process.execPath, ['--import', 'tsx', resolve('src/cli/arbuz-manual.ts'), mode], {
+      env: { PATH: process.env.PATH, ARBUZ_APPROVED: 'true' }, encoding: 'utf8',
+    })
+    expect(cli.status).toBe(2)
+    expect(cli.stderr).toMatch(/AWAITING_OWNER_SCOPE_CITY_LIVE|isolated manual runner/)
   })
 })

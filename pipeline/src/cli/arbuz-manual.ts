@@ -1,12 +1,22 @@
 import { createArbuzBrowserGuest } from '../scrape/stores/arbuz/guest.js'
 import { collectManualArbuz, manualArbuzBudgets } from '../scrape/stores/arbuz/manual.js'
 
+import { assertArbuzSzptLiveApproved } from '../scrape/stores/arbuz/szpt.js'
+
 const [mode, ...args] = process.argv.slice(2)
-const resume = mode === '--manual-resume'
-if (process.env.CI || (!resume && mode !== '--manual-full')) {
+const resume = mode === '--szpt-resume'
+if (process.env.CI || (!resume && mode !== '--manual-szpt' && mode !== '--check-szpt')) {
   console.error('Arbuz: use the isolated manual runner outside CI')
   process.exit(2)
 }
+
+try {
+  assertArbuzSzptLiveApproved()
+} catch (error) {
+  console.error((error as Error).message)
+  process.exit(2)
+}
+if (mode === '--check-szpt') process.exit(0)
 
 const cancelled = new AbortController()
 const interrupt = () => cancelled.abort(new Error('Arbuz: interrupted'))
@@ -14,14 +24,14 @@ const terminate = () => cancelled.abort(new Error('Arbuz: terminated'))
 process.on('SIGINT', interrupt)
 process.on('SIGTERM', terminate)
 try {
-  const budgets = manualArbuzBudgets(args, resume)
+  const budgets = manualArbuzBudgets(args, resume, true)
   const deadline = new AbortController()
   const timer = setTimeout(() => deadline.abort(new Error('Arbuz: wall time exhausted')), budgets.minutes * 60_000)
   const guest = createArbuzBrowserGuest(budgets.maxRequests)
   const signal = AbortSignal.any([cancelled.signal, deadline.signal])
   try {
     await collectManualArbuz(() => guest, process.env.SOURCES_DIR, budgets, signal, console.log, undefined, {
-      head: process.env.ARBUZ_RUN_HEAD ?? '', resume,
+      head: process.env.ARBUZ_RUN_HEAD ?? '', resume, szpt: true,
     })
   } catch (error) {
     const stats = guest.stats()

@@ -76,10 +76,10 @@ function allowCatalogGet(input: Parameters<typeof fetch>[0], init?: RequestInit)
 }
 
 export async function readArbuzCatalogPage(
-  http: HttpClient, category: string, page: number, categoryPath: readonly string[], signal: AbortSignal,
+  http: HttpClient, category: string, page: number, categoryPath: readonly string[], signal: AbortSignal, countInvalidKg = false,
 ) {
   const body = await http.json<unknown>(arbuzCatalogUrl(category, page), { method: 'GET', signal })
-  return parseArbuzCatalogPage(body, categoryPath)
+  return parseArbuzCatalogPage(body, categoryPath, countInvalidKg)
 }
 
 /** The factory allocates a run-owned handle. Network setup starts in prepare(). */
