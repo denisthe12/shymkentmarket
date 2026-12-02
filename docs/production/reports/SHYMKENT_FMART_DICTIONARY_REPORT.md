@@ -212,7 +212,7 @@ groats 542, salt 19, sugar 38, oil 75, fish 145, tea-coffee 165, прочие (c
 | `pnpm dict:apply-decisions FMART --check` | PASS — 31 батч, 1205 товаров, 705 пар (после исправления двух батчей) |
 | `pnpm taxonomy:sql` | Новая миграция `20261202151850_shymkent_taxonomy` |
 | Покрытие словаря | PASS — все 1910 товаров `fmart.json` в словаре; `pending` 0 |
-| Локальный CI `pipeline,schema,security,guard,ops,go,postgres,staging` | CI_RESULT_PLACEHOLDER |
+| Локальный CI `pipeline,schema,security,guard,ops,go,postgres,staging` | PASS (go, schema, pipeline, guard, security, ops, postgres, staging) на `9119773` (после ручного слияния картофеля; до него то же на `82acd0d`); после этого менялся только этот отчёт |
 | `cmd/ingest` с тремя сетями, `/api/szpt`, `/api/dashboard` | NOT_RUN — часть 3 |
 | Живые `pnpm scrape:*` | NOT_RUN — в этой части не нужны |
 | `contracts`, `frontend` | SKIP — не затронуты |
