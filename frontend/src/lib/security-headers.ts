@@ -11,6 +11,10 @@ const productImageOrigins = [
   'https://img.fix-price.com',
   'https://img.fix-price.kz',
   'https://media.shop.anvar.kz',
+  'https://s3-pic.e-magnum.kz',
+  'https://api.f-mart.kz',
+  'https://glovo.dhmedia.io',
+  'https://arbuz.kz',
 ]
 const tileOrigins = ['https://tile.openstreetmap.org']
 

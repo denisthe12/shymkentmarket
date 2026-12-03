@@ -5,7 +5,8 @@ import { dashboardQuery } from '../../../../api/queries'
 import { getDashboard } from '../../../../api/server'
 import { getI18n, isLanguage } from '../../../../i18n'
 import { pageMetadata } from '../../../../lib/seo'
-import { DashboardPage } from '../../../../views/DashboardPage'
+import { ApiError } from '../../../../api/types'
+import { DashboardPage, DashboardUnpublished } from '../../../../views/DashboardPage'
 
 // Runtime SSR; API GET responses use the bounded server data cache.
 
@@ -19,7 +20,14 @@ export async function generateMetadata({ params }: PageProps<'/[lang]/dashboard'
 export default async function Page() {
   await connection()
   const queryClient = new QueryClient()
-  queryClient.setQueryData(dashboardQuery().queryKey, await getDashboard())
+  try {
+    queryClient.setQueryData(dashboardQuery().queryKey, await getDashboard())
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 500 && error.message === 'catalog data has not been published') {
+      return <DashboardUnpublished />
+    }
+    throw error
+  }
 
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>

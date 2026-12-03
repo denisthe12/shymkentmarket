@@ -57,3 +57,11 @@ test('Windows support stays off on Linux', () => {
   assert.deepEqual(goTestArgs(['test', '-race'], 'linux'), ['test', '-race']);
   assert.deepEqual(goTestArgs(['test', '-race'], 'win32'), ['test']);
 });
+
+
+test('requires explicit disposable profile for the Shymkent database name', () => {
+  const value = 'postgres://postgres:ci-local-only@127.0.0.1:15432/shymkent?sslmode=disable';
+  assert.throws(() => localURL(value));
+  assert.equal(localURL(value, { allowDisposableShymkent: true }).pathname, '/shymkent');
+  assert.throws(() => localURL(value.replace('127.0.0.1', 'example.invalid'), { allowDisposableShymkent: true }));
+});

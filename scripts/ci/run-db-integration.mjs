@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { root, env } from './common.mjs';
-import { postgres } from './postgres.mjs';
+import { postgres, DATABASES } from './postgres.mjs';
 
 await postgres(async ({ url, sql, login, load, go }) => {
   go(['test', '-count=1', '-race', '-tags=integration', './tests/integration',
@@ -11,6 +11,11 @@ await postgres(async ({ url, sql, login, load, go }) => {
   });
   go(['test', '-count=1', '-race', '-tags=integration', './internal/postgres', '-run', '^TestLocalProductionIdentity$', '-v'], {
     PART10_ADMIN_DATABASE_URL: url('part10_security'), PART10_DISPOSABLE_CONFIRM: '1',
+  });
+  login('shymkent_api', 'aktau_api_reader');
+  go(['test', '-count=1', '-race', '-tags=integration', './internal/postgres',
+    '-run', '^TestLocalShymkentIdentity$', '-v'], {
+    PART10_SHYMKENT_ADMIN: url('shymkent'), PART10_SHYMKENT_API: url('shymkent', 'shymkent_api'),
   });
   login('aktau_api_runtime', 'aktau_api_reader');
   for (const db of ['part04_security', 'part08', 'part11_recovery']) load(db);
@@ -63,7 +68,7 @@ await postgres(async ({ url, sql, login, load, go }) => {
   if (sql('part14_identities', "SELECT to_regrole('aktau_ingest_writer') IS NULL;") !== 't') {
     throw new Error('identity rollback left aktau_ingest_writer behind');
   }
-});
+}, [...DATABASES, 'shymkent']);
 
 
 // Emergency reader rollback (operator tool, never run on production by CI) on a database with every

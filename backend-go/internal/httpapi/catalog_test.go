@@ -117,3 +117,18 @@ func TestProductQuery(t *testing.T) {
 		}
 	}
 }
+
+func TestDashboardBeforePublication(t *testing.T) {
+	repo := &testRepository{err: dashboard.ErrNotPublished}
+	w := httptest.NewRecorder()
+	Dependencies{Dashboard: repo}.dashboard(w, httptest.NewRequest("GET", "/api/dashboard", nil))
+	var body struct {
+		StatusCode     int
+		Message, Error string
+	}
+	if w.Code != 500 || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.StatusCode != 500 ||
+		body.Message != "catalog data has not been published" || body.Error != "Internal Server Error" ||
+		w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("unpublished catalog must use the existing v1 error envelope")
+	}
+}

@@ -59,7 +59,11 @@ func logPath(r *http.Request) string {
 }
 
 func WriteError(w http.ResponseWriter, status int) {
-	message := http.StatusText(status)
+	WriteErrorMessage(w, status, http.StatusText(status))
+}
+
+// WriteErrorMessage sends an explicitly chosen public message in the v1 envelope.
+func WriteErrorMessage(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -67,7 +71,7 @@ func WriteError(w http.ResponseWriter, status int) {
 		StatusCode int    `json:"statusCode"`
 		Message    string `json:"message"`
 		Error      string `json:"error"`
-	}{status, message, message})
+	}{status, message, http.StatusText(status)})
 }
 
 func RequestID(next http.Handler) http.Handler {

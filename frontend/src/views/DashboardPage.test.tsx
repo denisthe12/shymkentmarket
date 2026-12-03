@@ -5,7 +5,7 @@ import { catalogApi } from '../api/catalogApi'
 import type { StoreLocationDto } from '../api/types'
 import dashboardMock from '../mocks/dashboard.json'
 import { renderPage } from '../test/render'
-import { DashboardPage } from './DashboardPage'
+import { DashboardPage, DashboardUnpublished } from './DashboardPage'
 
 // Leaflet в jsdom не рисуется — карту проверяет E2E, здесь только какие точки ей переданы
 vi.mock('../components/dashboard/StoreMap', () => ({
@@ -16,6 +16,15 @@ vi.mock('../components/dashboard/StoreMap', () => ({
 
 describe('DashboardPage', () => {
   afterEach(() => vi.restoreAllMocks())
+
+  it.each([
+    ['ru', 'Данные о ценах ещё не опубликованы'],
+    ['kk', 'Баға деректері әлі жарияланған жоқ'],
+  ])('shows the unpublished state without a snapshot date in %s', (lang, message) => {
+    renderPage(<DashboardUnpublished />, `/${lang}/dashboard`)
+    expect(screen.getByTestId('empty-state')).toHaveTextContent(message)
+    expect(screen.queryByTestId('summary-card')).not.toBeInTheDocument()
+  })
 
   it('shows summary cards from the dashboard', async () => {
     renderPage(<DashboardPage />, '/ru/dashboard')

@@ -17,11 +17,13 @@ type Config struct {
 	AppEnv           string
 	Port             int
 	DatabaseURL      string
+	DatabaseProfile  string
 	CORSOrigins      []string
 	TrustedProxies   []netip.Prefix
 	LogLevel         string
 	RateRPS          float64
 	RateBurst        int
+	VoiceEnabled     bool
 	GeminiKeys       []string
 	GeminiModel      string
 	UpstashURL       string
@@ -45,6 +47,18 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if err := ValidateDatabaseURL(c.DatabaseURL); err != nil {
 		return Config{}, err
+	}
+	switch c.DatabaseProfile = getenv("PRODUCTION_DB_PROFILE"); c.DatabaseProfile {
+	case "", "aktau", "shymkent":
+	default:
+		return Config{}, errors.New("PRODUCTION_DB_PROFILE is invalid")
+	}
+	switch getenv("VOICE_ENABLED") {
+	case "", "true":
+		c.VoiceEnabled = true
+	case "false":
+	default:
+		return Config{}, errors.New("VOICE_ENABLED is invalid")
 	}
 	origins := getenv("CORS_ALLOWED_ORIGINS")
 	if origins == "" {
@@ -126,7 +140,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if (c.UpstashURL == "") != (c.UpstashToken == "") {
 		return Config{}, errors.New("upstash configuration is incomplete")
 	}
-	if c.AppEnv == "production" && (c.UpstashURL == "" || len(c.GeminiKeys) == 0) {
+	if c.AppEnv == "production" && c.VoiceEnabled && (c.UpstashURL == "" || len(c.GeminiKeys) == 0) {
 		return Config{}, errors.New("production voice provider configuration is required")
 	}
 	c.VoiceRateRPS = 2

@@ -56,6 +56,10 @@ describe('production security headers', () => {
     for (const origin of ['backend.dinamarket.kz', 'dana-market.kz', 'fix-price.kz', 'img.fix-price.com', 'img.fix-price.kz', 'media.shop.anvar.kz', 'tile.openstreetmap.org']) expect(policy).toContain(`https://${origin}`)
     const images = policy.split('; ').find((directive) => directive.startsWith('img-src '))?.split(' ')
     expect(images).toContain('https://tile.openstreetmap.org')
+    for (const origin of ['https://s3-pic.e-magnum.kz', 'https://api.f-mart.kz', 'https://glovo.dhmedia.io', 'https://arbuz.kz']) {
+      expect(images).toContain(origin)
+      expect(policy.split('; ').find((directive) => directive.startsWith('connect-src '))).not.toContain(origin)
+    }
     for (const obsolete of ['a', 'b', 'c']) expect(policy).not.toContain(`https://${obsolete}.tile.openstreetmap.org`)
     for (const forbidden of ['unsafe-eval', '*', 'http:', '/base', 'https://example.invalid']) expect(policy).not.toContain(forbidden)
   })

@@ -4,11 +4,14 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"adilbaga/backend-go/internal/dashboard"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -142,4 +145,95 @@ CREATE ROLE part10_switch NOLOGIN`); err != nil {
 	}
 	acquire(development, true).Release()
 	development.Close()
+}
+
+func TestLocalShymkentIdentity(t *testing.T) {
+	adminURL, apiURL := os.Getenv("PART10_SHYMKENT_ADMIN"), os.Getenv("PART10_SHYMKENT_API")
+	if adminURL == "" && apiURL == "" {
+		t.Skip("explicit disposable Shymkent identity fixture required")
+	}
+	adminConfig, err := pgx.ParseConfig(adminURL)
+	if err != nil || adminConfig.Host != "127.0.0.1" || adminConfig.Database != "shymkent" ||
+		adminConfig.User != "postgres" || len(adminConfig.Fallbacks) != 0 || adminConfig.TLSConfig != nil {
+		t.Fatal("refusing non-disposable test database")
+	}
+	apiConfig, err := pgx.ParseConfig(apiURL)
+	if err != nil || apiConfig.Host != adminConfig.Host || apiConfig.Port != adminConfig.Port ||
+		apiConfig.Database != "shymkent" || apiConfig.User != "shymkent_api" ||
+		len(apiConfig.Fallbacks) != 0 || apiConfig.TLSConfig != nil {
+		t.Fatal("refusing mismatched test database")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	admin, err := pgx.ConnectConfig(ctx, adminConfig)
+	if err != nil {
+		t.Fatal("fixture connection failed")
+	}
+	defer admin.Close(context.Background())
+	var disposable bool
+	if err := admin.QueryRow(ctx, `SELECT current_database()='shymkent' AND current_user='postgres'
+		AND current_setting('server_version_num')::int BETWEEN 170000 AND 179999
+		AND NOT EXISTS (SELECT 1 FROM snapshots) AND EXISTS (SELECT 1 FROM pg_database WHERE datname='part10_security')
+		AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname='shymkent_api')`).Scan(&disposable); err != nil || !disposable {
+		t.Fatal("not the empty CI Shymkent fixture")
+	}
+
+	pool, err := OpenShymkentProductionReadOnly(ctx, apiURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var initialPID uint32
+	for range 2 {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal("restricted Shymkent login was rejected")
+		}
+		pid := conn.Conn().PgConn().PID()
+		var readOnly, timeout string
+		if pid == initialPID || conn.QueryRow(ctx, "SHOW default_transaction_read_only").Scan(&readOnly) != nil ||
+			readOnly != "on" || conn.QueryRow(ctx, "SHOW statement_timeout").Scan(&timeout) != nil || timeout != "5s" {
+			t.Error("read-only policy did not hold on a fresh connection")
+		}
+		initialPID = pid
+		if _, err := NewRepository(conn).GetDashboard(ctx); !errors.Is(err, dashboard.ErrNotPublished) {
+			t.Error("empty database did not report unpublished dashboard")
+		}
+		_ = conn.Conn().Close(ctx)
+		conn.Release()
+	}
+	wrong, err := url.Parse(apiURL)
+	if err != nil {
+		t.Fatal("invalid API test route")
+	}
+	wrong.Path = "/part10_security"
+	checkRefused := func(factory func(context.Context, string) (*pgxpool.Pool, error), value string) {
+		t.Helper()
+		p, err := factory(ctx, value)
+		if err != nil {
+			t.Fatal("unexpected URL validation error")
+		}
+		defer p.Close()
+		op, stop := context.WithTimeout(ctx, 2*time.Second)
+		defer stop()
+		if err := p.Ping(op); err == nil {
+			t.Error("unsafe role/database was accepted")
+		}
+	}
+	checkRefused(OpenShymkentProductionReadOnly, wrong.String())
+	checkRefused(OpenShymkentProductionReadOnly, adminURL)
+	checkRefused(OpenProductionReadOnly, apiURL)
+	for _, tc := range []struct{ grant, revoke string }{
+		{"GRANT UPDATE(price) ON offers TO shymkent_api", "REVOKE UPDATE(price) ON offers FROM shymkent_api"},
+		{"GRANT aktau_api_reader TO shymkent_api WITH SET TRUE", "GRANT aktau_api_reader TO shymkent_api WITH SET FALSE"},
+		{"ALTER ROLE shymkent_api BYPASSRLS", "ALTER ROLE shymkent_api NOBYPASSRLS"},
+	} {
+		if _, err := admin.Exec(ctx, tc.grant); err != nil {
+			t.Fatal("failed preparing unsafe fixture")
+		}
+		checkRefused(OpenShymkentProductionReadOnly, apiURL)
+		if _, err := admin.Exec(ctx, tc.revoke); err != nil {
+			t.Fatal("failed restoring fixture")
+		}
+	}
 }

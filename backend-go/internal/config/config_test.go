@@ -119,3 +119,40 @@ func TestProductionOrigins(t *testing.T) {
 		})
 	}
 }
+
+func TestOptionalProductionVoice(t *testing.T) {
+	for _, tc := range []struct {
+		flag                string
+		gemini, redis       bool
+		wantOK, wantEnabled bool
+	}{
+		{"false", false, false, true, false},
+		{"true", false, false, false, false},
+		{"", true, false, false, false},
+		{"", false, true, false, false},
+		{"", true, true, true, true},
+		{"no", true, true, false, false},
+	} {
+		env := environment()
+		env["APP_ENV"] = "production"
+		env["CORS_ALLOWED_ORIGINS"] = "https://shymkent.example"
+		env["VOICE_ENABLED"] = tc.flag
+		env["PRODUCTION_DB_PROFILE"] = "shymkent"
+		if tc.gemini {
+			env["GEMINI_API_KEY"] = "local-gemini-fixture"
+		}
+		if tc.redis {
+			env["UPSTASH_REDIS_REST_URL"] = "https://redis.example"
+			env["UPSTASH_REDIS_REST_TOKEN"] = "local-redis-fixture"
+		}
+		c, err := Load(func(k string) string { return env[k] })
+		if (err == nil) != tc.wantOK || (err == nil && (c.VoiceEnabled != tc.wantEnabled || c.DatabaseProfile != "shymkent")) {
+			t.Fatalf("unexpected result for flag=%q gemini=%v redis=%v: %v", tc.flag, tc.gemini, tc.redis, err)
+		}
+	}
+	env := environment()
+	env["PRODUCTION_DB_PROFILE"] = "owner"
+	if _, err := Load(func(k string) string { return env[k] }); err == nil {
+		t.Fatal("accepted arbitrary production database profile")
+	}
+}

@@ -14,16 +14,22 @@ import (
 )
 
 func OpenReadOnly(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	return openReadOnly(ctx, databaseURL, false)
+	return openReadOnly(ctx, databaseURL, "", "")
 }
 
 // OpenProductionReadOnly admits only the reviewed API identity on each physical
 // connection, including reconnects. Pool creation stays lazy during DB outages.
 func OpenProductionReadOnly(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	return openReadOnly(ctx, databaseURL, true)
+	return openReadOnly(ctx, databaseURL, "aktau_api_runtime", "")
 }
 
-func openReadOnly(ctx context.Context, databaseURL string, production bool) (*pgxpool.Pool, error) {
+// OpenShymkentProductionReadOnly requires the fixed Shymkent database and
+// login, in addition to the shared restricted-role and session checks.
+func OpenShymkentProductionReadOnly(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	return openReadOnly(ctx, databaseURL, "shymkent_api", "shymkent")
+}
+
+func openReadOnly(ctx context.Context, databaseURL, expectedUser, expectedDatabase string) (*pgxpool.Pool, error) {
 	if err := config.ValidateDatabaseURL(databaseURL); err != nil {
 		return nil, err
 	}
@@ -45,8 +51,8 @@ func openReadOnly(ctx context.Context, databaseURL string, production bool) (*pg
 		if err := initializeReadOnlySession(ctx, conn); err != nil {
 			return err
 		}
-		if production {
-			return initializeProductionIdentity(ctx, conn)
+		if expectedUser != "" {
+			return initializeProductionIdentity(ctx, conn, expectedUser, expectedDatabase)
 		}
 		return nil
 	}
@@ -63,7 +69,17 @@ func openReadOnly(ctx context.Context, databaseURL string, production bool) (*pg
 }
 
 const productionIdentitySQL = `SELECT
- current_user='aktau_api_runtime' AND session_user=current_user
+ current_user::text=$1 AND session_user=current_user
+ AND CASE WHEN $2='' THEN true ELSE
+   current_database()::text=$2
+   AND NOT has_database_privilege(r.oid,current_database(),'CREATE')
+   AND NOT has_schema_privilege(r.oid,'public','CREATE')
+   AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+       WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f')
+       AND (has_table_privilege(r.oid,c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+         OR has_any_column_privilege(r.oid,c.oid,'INSERT,UPDATE,REFERENCES')
+         OR (has_table_privilege(r.oid,c.oid,'SELECT') AND NOT has_table_privilege(g.oid,c.oid,'SELECT'))))
+ END
  AND r.rolcanlogin AND r.rolinherit
  AND NOT(r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
  AND NOT(g.rolcanlogin OR g.rolsuper OR g.rolcreatedb OR g.rolcreaterole OR g.rolreplication OR g.rolbypassrls)
@@ -78,11 +94,11 @@ const productionIdentitySQL = `SELECT
  AND NOT EXISTS(SELECT 1 FROM pg_database WHERE datdba IN (r.oid,g.oid))
  FROM pg_roles r JOIN pg_roles g ON g.rolname='aktau_api_reader' WHERE r.rolname=current_user`
 
-func initializeProductionIdentity(ctx context.Context, conn sessionConnection) error {
+func initializeProductionIdentity(ctx context.Context, conn sessionConnection, expectedUser, expectedDatabase string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var safe bool
-	if err := conn.QueryRow(ctx, productionIdentitySQL).Scan(&safe); err != nil || !safe {
+	if err := conn.QueryRow(ctx, productionIdentitySQL, expectedUser, expectedDatabase).Scan(&safe); err != nil || !safe {
 		return errors.New("PostgreSQL runtime identity validation failed")
 	}
 	return nil

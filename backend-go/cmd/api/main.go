@@ -37,6 +37,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 	openPool := postgres.OpenReadOnly
 	if c.AppEnv == "production" {
 		openPool = postgres.OpenProductionReadOnly
+		if c.DatabaseProfile == "shymkent" {
+			openPool = postgres.OpenShymkentProductionReadOnly
+		}
 	}
 	pool, err := openPool(ctx, c.DatabaseURL)
 	if err != nil {
@@ -44,13 +47,16 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	defer pool.Close()
 	repo := postgres.NewRepository(pool)
-	nlp := voice.NLP{}
-	if len(c.GeminiKeys) > 0 {
-		nlp.Provider = gemini.New(c.GeminiKeys, c.GeminiModel, logger)
+	deps := httpapi.Dependencies{DB: pool, Categories: repo, Products: repo, Dashboard: repo, Szpt: postgres.SzptRepository{Repository: repo}}
+	if c.VoiceEnabled {
+		nlp := voice.NLP{}
+		if len(c.GeminiKeys) > 0 {
+			nlp.Provider = gemini.New(c.GeminiKeys, c.GeminiModel, logger)
+		}
+		sessions := redis.New(c.UpstashURL, c.UpstashToken, logger)
+		deps.Voice = &voice.Service{Parser: nlp, Sessions: sessions, Categories: repo, Vocabulary: repo, Products: repo, Locations: repo}
 	}
-	sessions := redis.New(c.UpstashURL, c.UpstashToken, logger)
-	service := &voice.Service{Parser: nlp, Sessions: sessions, Categories: repo, Vocabulary: repo, Products: repo, Locations: repo}
-	server := httpapi.Server(c, httpapi.Router(c, logger, httpapi.Dependencies{DB: pool, Categories: repo, Products: repo, Dashboard: repo, Szpt: postgres.SzptRepository{Repository: repo}, Voice: service}), logger)
+	server := httpapi.Server(c, httpapi.Router(c, logger, deps), logger)
 	logger.Info("starting", "port", c.Port, "app_env", c.AppEnv)
 	return serve(ctx, server, logger)
 }
