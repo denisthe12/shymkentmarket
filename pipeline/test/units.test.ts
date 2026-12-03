@@ -34,6 +34,8 @@ describe('units', () => {
   it('ignores composition percentages that are not fat', () => {
     expect(extractFat('Говядина суп набор 10% мяса 90% кости')).toBeNull()
     expect(extractFat('Шоколад горький 70% какао 100 г')).toBeNull()
+    expect(extractFat('Креветки Elitefish замороженные в панцере 16/20с/м 10% глазури 1000гр')).toBeNull()
+    expect(extractFat('Филе тилапии 40 % глазури')).toBeNull()
     expect(extractFat('Сметана 20% жирности 300 г')).toBe(20)
     expect(extractFat('Масло сливочное 82,5% 180 г')).toBe(82.5)
   })

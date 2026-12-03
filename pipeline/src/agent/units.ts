@@ -26,8 +26,8 @@ export function extractSize(name: string): Size {
   return size
 }
 
-// Проценты состава («10% мяса 90% кости», «70% какао») — не жирность
-const NOT_FAT = /^\s*(?:мяс|кост|какао)/
+// Проценты состава («10% мяса 90% кости», «70% какао», «10% глазури») — не жирность
+const NOT_FAT = /^\s*(?:мяс|кост|какао|глазур)/
 
 export function extractFat(name: string): number | null {
   const t = normalizeText(name)
