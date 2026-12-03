@@ -159,6 +159,12 @@ export function applyDecisions(base: Dictionary, store: StoreCode, items: MatchI
     if (!isCategorySlug(d.category)) throw new Error(`applyDecisions: ${item.id}: unknown category ${d.category}`)
     const category = d.category as CategorySlug
     const attrs = itemAttributes(item.name)
+    const arbuzWeighted = store === 'ARBUZ' && item.weighted
+    if (arbuzWeighted) {
+      delete attrs.weightGrams
+      delete attrs.volumeMl
+      delete attrs.packageCount
+    }
 
     let attachTo: string | null = null
     let pending = false
@@ -183,6 +189,7 @@ export function applyDecisions(base: Dictionary, store: StoreCode, items: MatchI
     const key = canonicalKey([item.id])
     if (canonicals[key]) throw new Error(`applyDecisions: canonical key collision ${key} for ${item.id}`)
     const nameOk = displayNameOk(d.displayName, attrs, item.weighted)
+    if (arbuzWeighted && !nameOk) throw new Error(`applyDecisions: ${item.id}: weighted display name contains a size or conflicting attributes`)
     if (!nameOk) stats.rejectedName++
     canonicals[key] = {
       name: nameOk ? d.displayName : item.name, brand: d.brand, category, attributes: attrs as Record<string, number>,

@@ -124,6 +124,14 @@ describe('applyDecisions', () => {
     expect(c.attributes).toEqual({})
     expect(r.stats.rejectedName).toBe(1)
   })
+  it('removes packaging from a weighted Arbuz canonical and rejects a packaged display name', () => {
+    const source = { ...item(7, 'Сыр 45% 250 г', [], undefined, true), id: 'ARBUZ:7' }
+    const decision = { ...dec(7, null, 0.1, 'dairy', 'Сыр 45%'), id: source.id }
+    const result = applyDecisions(base, 'ARBUZ', [source], [decision])
+    expect(result.dict.canonicals[result.dict.products[source.id]!]!.attributes).toEqual({ fatPercent: 45 })
+    expect(() => applyDecisions(base, 'ARBUZ', [source], [{ ...decision, displayName: source.name }]))
+      .toThrow(/weighted display name/)
+  })
   it('accepts a displayName size when a non-weighted source has none', () => {
     const it1 = item(8, 'Соль', [], ['Бакалея'])
     const r = applyDecisions(base, 'MAGNUM', [it1], [dec(8, null, 0.1, 'milk', 'Соль 1 кг')])
