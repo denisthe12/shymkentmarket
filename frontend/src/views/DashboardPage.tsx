@@ -180,7 +180,7 @@ function Stores({ locations, baskets }: { locations: StoreLocationDto[]; baskets
               <li key={group.storeCode} data-testid="store-group">
                 <p className="flex items-center gap-2 font-semibold">
                   <span aria-hidden="true" className="size-3 shrink-0 rounded-full" style={{ backgroundColor: storeColor(group.storeCode) }} />
-                  {group.storeCode === 'ARBUZ' ? t('priceProvenance.arbuz') : group.storeName}
+                  {group.storeName}
                   <span className="font-normal text-muted tabular">· {t('dashboard.points', { count: group.locations.length })}</span>
                 </p>
                 {basket && (
