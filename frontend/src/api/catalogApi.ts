@@ -1,6 +1,6 @@
 import { createHttpAdapter } from './httpAdapter'
 import { createMockAdapter } from './mockAdapter'
-import type { CatalogApi } from './types'
+import { ApiError, type CatalogApi } from './types'
 import { validateApiConfig, type ApiEnv } from '../lib/config'
 
 export function createCatalogApi(env: ApiEnv, isServer: boolean): CatalogApi {
@@ -20,3 +20,16 @@ export const catalogApi: CatalogApi = createCatalogApi(
   },
   typeof window === 'undefined',
 )
+
+// The v1 success response requires a real snapshot date. Convert only the
+// explicit unpublished response into absence and preserve actual API failures.
+export async function getDashboardSnapshot() {
+  try {
+    return await catalogApi.getDashboard()
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 500 && error.message === 'catalog data has not been published') {
+      return null
+    }
+    throw error
+  }
+}

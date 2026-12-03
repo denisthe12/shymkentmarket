@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation'
 import { cache } from 'react'
-import { catalogApi } from './catalogApi'
+import { catalogApi, getDashboardSnapshot } from './catalogApi'
 import { ApiError } from './types'
 
 /**
@@ -10,7 +10,7 @@ import { ApiError } from './types'
 export const getCategories = cache(() => catalogApi.getCategories())
 export const getCategoryFilters = cache((slug: string) => catalogApi.getCategoryFilters(slug))
 export const getProduct = cache((id: string) => catalogApi.getProduct(id))
-export const getDashboard = cache(() => catalogApi.getDashboard())
+export const getDashboard = cache(getDashboardSnapshot)
 export const getSzptGroups = cache(() => catalogApi.getSzptGroups())
 
 /**

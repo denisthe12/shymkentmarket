@@ -2,10 +2,10 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { catalogApi } from '../api/catalogApi'
-import type { StoreLocationDto } from '../api/types'
+import { ApiError, type StoreLocationDto } from '../api/types'
 import dashboardMock from '../mocks/dashboard.json'
 import { renderPage } from '../test/render'
-import { DashboardPage, DashboardUnpublished } from './DashboardPage'
+import { DashboardPage } from './DashboardPage'
 
 // Leaflet в jsdom не рисуется — карту проверяет E2E, здесь только какие точки ей переданы
 vi.mock('../components/dashboard/StoreMap', () => ({
@@ -20,9 +20,10 @@ describe('DashboardPage', () => {
   it.each([
     ['ru', 'Данные о ценах ещё не опубликованы'],
     ['kk', 'Баға деректері әлі жарияланған жоқ'],
-  ])('shows the unpublished state without a snapshot date in %s', (lang, message) => {
-    renderPage(<DashboardUnpublished />, `/${lang}/dashboard`)
-    expect(screen.getByTestId('empty-state')).toHaveTextContent(message)
+  ])('shows the unpublished state without a snapshot date in %s', async (lang, message) => {
+    vi.spyOn(catalogApi, 'getDashboard').mockRejectedValue(new ApiError(500, 'catalog data has not been published'))
+    renderPage(<DashboardPage />, `/${lang}/dashboard`)
+    expect(await screen.findByTestId('empty-state')).toHaveTextContent(message)
     expect(screen.queryByTestId('summary-card')).not.toBeInTheDocument()
   })
 

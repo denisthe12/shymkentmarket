@@ -57,6 +57,7 @@ export function DashboardUnpublished() {
 
 export function DashboardPage() {
   const dashboard = useDashboard()
+  if (dashboard.data === null) return <DashboardUnpublished />
 
   return (
     <>
