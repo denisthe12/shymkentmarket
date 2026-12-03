@@ -1,10 +1,12 @@
-export type Clock = { now: () => number; sleep: (ms: number) => Promise<void> }
+import { setTimeout as delay } from 'node:timers/promises'
+
+export type Clock = { now: () => number; sleep: (ms: number, signal?: AbortSignal) => Promise<void> }
 
 export const realClock: Clock = {
   // Must stay epoch milliseconds (Date.now()): parseRetryAfter in http.ts
   // compares Retry-After HTTP-dates against it. Do not switch to performance.now().
   now: () => Date.now(),
-  sleep: ms => new Promise<void>(resolve => setTimeout(resolve, ms)),
+  sleep: (ms, signal) => delay(ms, undefined, { signal }),
 }
 
 /**
@@ -34,9 +36,10 @@ export class Limiter {
     this.clock = opts.clock ?? realClock
   }
 
-  async run<T>(fn: () => Promise<T>): Promise<T> {
-    await this.acquire()
+  async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    await this.acquire(signal)
     try {
+      signal?.throwIfAborted()
       for (;;) {
         const now = this.clock.now()
         if (now >= this.pausedUntil && now >= this.lastStart + this.interval) {
@@ -45,7 +48,7 @@ export class Limiter {
         }
         const start = Math.max(now, this.lastStart + this.interval, this.pausedUntil)
         this.lastStart = start
-        await this.clock.sleep(start - now)
+        await this.clock.sleep(start - now, signal)
         if (this.clock.now() >= this.pausedUntil) break
       }
       return await fn()
@@ -62,12 +65,25 @@ export class Limiter {
     if (t > this.pausedUntil) this.pausedUntil = t
   }
 
-  private acquire(): Promise<void> {
+  private acquire(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     if (this.active < this.concurrency) {
       this.active++
       return Promise.resolve()
     }
-    return new Promise<void>(resolve => this.waiters.push(resolve))
+    return new Promise<void>((resolve, reject) => {
+      const grant = () => {
+        signal?.removeEventListener('abort', abort)
+        resolve()
+      }
+      const abort = () => {
+        const index = this.waiters.indexOf(grant)
+        if (index !== -1) this.waiters.splice(index, 1)
+        reject(signal?.reason)
+      }
+      this.waiters.push(grant)
+      signal?.addEventListener('abort', abort, { once: true })
+    })
   }
 
   private release(): void {

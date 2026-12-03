@@ -21,7 +21,7 @@ export function isSharedBarcode(code: unknown): code is string {
   return typeof code === 'string' && /^\d{13}$/.test(code) && !/^2\d/.test(code)
 }
 
-/** Штрихкоды товара: у Magnum rawPayload.barcodes (массив), у Gramad rawPayload.barcode (строка или null) */
+/** Штрихкоды товара: у Magnum rawPayload.barcodes (массив), у Gramad и F-Mart rawPayload.barcode (строка или null) */
 function productBarcodes(store: StoreCode, product: Pick<SourceProduct, 'rawPayload'>): string[] {
   const raw = store === 'MAGNUM' ? product.rawPayload.barcodes : [product.rawPayload.barcode]
   return Array.isArray(raw) ? [...new Set(raw.filter(isSharedBarcode))].sort() : []

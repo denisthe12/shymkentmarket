@@ -25,8 +25,10 @@ export async function runStore<T extends StoreTask, C>(module: StoreModule<T, C>
   const clock = opts.clock ?? realClock
   const startedAt = clock.now()
   const { concurrency, rps } = resolveStoreLimits(module.storeCode, module.limits, opts.env ?? process.env, log)
+  if (opts.followUpsFirst && concurrency !== 1) throw new Error('Serial follow-ups require concurrency 1')
   const limiter = new Limiter({ concurrency, rps, clock })
   const http = createHttpClient({
+    ...opts.http,
     limiter,
     headers: module.headers,
     fetchImpl: opts.fetchImpl,
@@ -86,6 +88,7 @@ export async function runStore<T extends StoreTask, C>(module: StoreModule<T, C>
       {
         concurrency,
         stopOnError: true,
+        followUpsFirst: opts.followUpsFirst,
         onError: (task, err) => {
           errorCount++
           aborted = true
@@ -104,7 +107,7 @@ export async function runStore<T extends StoreTask, C>(module: StoreModule<T, C>
 
   // Recount: categories with a seed are re-run once; the rest fail right away.
   // With errors already counted the file is refused anyway, so no recount.
-  const rerun = errorCount > 0 ? [] : mismatched().filter(c => priority.has(c))
+  const rerun = errorCount > 0 || opts.recount === false ? [] : mismatched().filter(c => priority.has(c))
   for (const category of rerun) {
     const c = counts.get(category) as CategoryCount
     log(`category ${category}: seen ${c.seen} of total ${c.total}, recounting`)

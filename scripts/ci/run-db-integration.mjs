@@ -14,6 +14,8 @@ await postgres(async ({ url, sql, login, load, go }) => {
   });
   login('aktau_api_runtime', 'aktau_api_reader');
   for (const db of ['part04_security', 'part08', 'part11_recovery']) load(db);
+  sql('part08', readFileSync(join(root, 'scripts/ci/fixtures/arbuz-price-basis.sql')));
+  console.log('Arbuz SQL price basis, store and reader grants: PASS');
   go(['test', '-count=1', '-race', '-tags=integration', './internal/ingestion', '-run', '^TestLocalTxBatchAtomicity$', '-v'], {
     TEST_INGEST_ADMIN_DATABASE_URL: url('part08'),
   });

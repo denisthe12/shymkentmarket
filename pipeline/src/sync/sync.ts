@@ -28,6 +28,9 @@ export function buildSyncBundle(files: SourceFile[], dict: Dictionary, generated
   for (const file of files) {
     for (const product of file.products) {
       const { key, card, category: resolved } = resolveCategory(dict, file.storeCode, product)
+      if (file.storeCode === 'ARBUZ' && (!key || !card || card.review !== 'approved')) {
+        throw new Error(`ARBUZ: source product ${product.sourceProductId} has no approved dictionary mapping`)
+      }
       if (key && card) {
         // Все участники несут данные карточки из словаря → buildBundle выдаст то же название/бренд/атрибуты
         known.set(key, [...(known.get(key) ?? []), { storeCode: file.storeCode, product, category: resolved,

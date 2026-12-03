@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
+import { FMART_SCOPE } from '../src/scrape/stores/fmart/scope.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const PIPELINE = resolve(import.meta.dirname, '..')
@@ -253,6 +254,33 @@ describe('dict:prepare / dict:apply-decisions', () => {
     })
   })
 
+  describe('FMART prepare', () => {
+    const card = { name: 'Молоко Тест 3,2% 1 л', brand: null, category: 'milk', attributes: { volumeMl: 1000 }, method: 'deterministic', confidence: 1, review: 'approved' }
+    const file = (storeCode: string, products: unknown[]) => JSON.stringify({ storeCode, city: 'Test', capturedAt: '2026-01-01T00:00:00.000Z', errorCount: 0, sourceStats: {}, products })
+    beforeEach(() => {
+      const d = dirs()
+      writeFileSync(resolve(d.sources, 'fmart.json'), file('FMART', [{ ...product('f1', 'Кефир Тест 1% 900 мл'), rawPayload: { barcode: null } }]))
+      writeFileSync(resolve(d.sources, 'gramad.json'), file('GRAMAD', [{ ...product('g1', 'Молоко Тест 3,2% 1 л'), rawPayload: { barcode: null } }]))
+      writeFileSync(resolve(d.mapping, 'dictionary.json'), JSON.stringify({
+        version: 1, generatedAt: '2026-01-01T00:00:00.000Z', canonicals: { c_a: card, c_b: card },
+        products: { 'MAGNUM:1': 'c_a', 'GRAMAD:g1': 'c_b' }, storeCategories: {},
+      }))
+    })
+    it('needs the source files of both Magnum and Gramad when the dictionary has their products', () => {
+      expect(run('dict-prepare.ts', ['FMART']).code).toBe(0)
+      rmSync(resolve(dirs().sources, 'magnum.json'))
+      const noMagnum = run('dict-prepare.ts', ['FMART', '--force'])
+      expect(noMagnum.code).toBe(2)
+      expect(noMagnum.out).toContain('magnum.json')
+    })
+    it('exits with 2 naming gramad.json when it is missing', () => {
+      rmSync(resolve(dirs().sources, 'gramad.json'))
+      const r = run('dict-prepare.ts', ['FMART'])
+      expect(r.code).toBe(2)
+      expect(r.out).toContain('gramad.json')
+    })
+  })
+
   describe('dict:seed-categories', () => {
     it('adds GRAMAD keys from GRAMAD_SCOPE and keeps existing ones', () => {
       const p = resolve(dirs().mapping, 'dictionary.json')
@@ -266,10 +294,27 @@ describe('dict:prepare / dict:apply-decisions', () => {
       run('dict-seed-categories.ts', ['GRAMAD'])
       expect(JSON.parse(readFileSync(p, 'utf8')).storeCategories[keys[0]!]).toBe('other')
     })
-    it('adds FMART keys', () => {
+    it('adds FMART keys from FMART_SCOPE and keeps existing ones', () => {
+      const p = resolve(dirs().mapping, 'dictionary.json')
+      const key = 'FMART|Молочные продукты / Сметана / Сметана'
+      const seeded = JSON.parse(readFileSync(p, 'utf8'))
+      seeded.storeCategories[key] = 'other'
+      seeded.storeCategories['MAGNUM|keep'] = 'milk'
+      writeFileSync(p, JSON.stringify(seeded))
       expect(run('dict-seed-categories.ts', ['FMART']).code).toBe(0)
-      const keys = Object.keys(JSON.parse(readFileSync(resolve(dirs().mapping, 'dictionary.json'), 'utf8')).storeCategories)
-      expect(keys).toContain('FMART|Молочные продукты / Сметана / Сметана')
+      const dict = JSON.parse(readFileSync(p, 'utf8'))
+      const fmartKeys = Object.keys(dict.storeCategories).filter((k) => k.startsWith('FMART|'))
+      expect(fmartKeys.length).toBe(new Set(FMART_SCOPE.map((l) => `FMART|${l.path.join(' / ')}`)).size)
+      expect(dict.storeCategories[key]).toBe('other')
+      expect(dict.storeCategories['MAGNUM|keep']).toBe('milk')
+    })
+    it('seeds all 19 Arbuz leaves with a non-publishing fallback', () => {
+      const p = resolve(dirs().mapping, 'dictionary.json')
+      expect(run('dict-seed-categories.ts', ['ARBUZ']).code).toBe(0)
+      const dict = JSON.parse(readFileSync(p, 'utf8'))
+      const entries = Object.entries(dict.storeCategories).filter(([key]) => key.startsWith('ARBUZ|'))
+      expect(entries).toHaveLength(19)
+      expect(new Set(entries.map(([, slug]) => slug))).toEqual(new Set(['other']))
     })
     it('adds MAGNUM keys and rejects an unknown or missing store', () => {
       expect(run('dict-seed-categories.ts', ['MAGNUM']).code).toBe(0)

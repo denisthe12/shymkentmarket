@@ -3,6 +3,8 @@ export type RunTasksOptions<T> = {
   onError: (task: T, err: unknown) => void
   /** После первой упавшей задачи новые задачи не запускаются; активные доходят до конца. */
   stopOnError?: boolean
+  /** Put follow-up work before pending seeds in a serial pass. */
+  followUpsFirst?: boolean
 }
 
 /** `skipped` (не запущенные задачи) есть в результате только при `stopOnError`. */
@@ -27,7 +29,8 @@ export async function runTasks<T>(
 
   return new Promise((resolve) => {
     const enqueue = (next: T): void => {
-      queue.push(next)
+      if (opts.followUpsFirst) queue.unshift(next)
+      else queue.push(next)
       pump()
     }
 
