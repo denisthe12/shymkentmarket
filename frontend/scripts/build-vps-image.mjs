@@ -13,7 +13,7 @@ const env = parseEnv(readFileSync(resolve(process.argv.slice(2).find(arg => arg 
 if (env.NEXT_PUBLIC_API_MODE !== 'http' || env.NEXT_PUBLIC_API_BASE_URL !== 'https://api.aktau.market' ||
     env.API_BASE_URL !== 'https://api.aktau.market' || env.NEXT_PUBLIC_SITE_URL !== 'https://aktau.market' ||
     !/^G-[A-Z0-9]+$/.test(env.NEXT_PUBLIC_GA_ID || '') || !/^[1-9][0-9]*$/.test(env.NEXT_PUBLIC_YANDEX_METRIKA_ID || '')) throw Error('Invalid public production settings');
-const keys = ['NEXT_PUBLIC_API_MODE','NEXT_PUBLIC_API_BASE_URL','NEXT_PUBLIC_SITE_URL','NEXT_PUBLIC_GA_ID','NEXT_PUBLIC_YANDEX_METRIKA_ID'];
+const keys = ['API_BASE_URL','NEXT_PUBLIC_API_MODE','NEXT_PUBLIC_API_BASE_URL','NEXT_PUBLIC_SITE_URL','NEXT_PUBLIC_GA_ID','NEXT_PUBLIC_YANDEX_METRIKA_ID'];
 const hash = createHash('sha256');
 for (const f of ['Dockerfile','.dockerignore','next.config.ts']) hash.update(f).update(readFileSync(resolve(frontend,f)));
 const overlay = hash.digest('hex');
@@ -22,7 +22,7 @@ const args = ['build','--platform','linux/amd64','--label','org.opencontainers.i
   '--label','aktau.frontend.deployment-config-sha256='+overlay,'-t',tag];
 for (const k of keys) args.push('--build-arg',k+'='+env[k]);
 
-if (process.argv.includes('--dry-run')) { console.log(JSON.stringify({sha,tag,overlay,publicBuildKeys:keys,privateBuildKeys:[]})); }
+if (process.argv.includes('--dry-run')) { console.log(JSON.stringify({sha,tag,overlay,publicBuildKeys:keys.filter(k => k !== 'API_BASE_URL'),serverBuildKeys:['API_BASE_URL'],privateBuildKeys:[]})); }
 else {
  const existing = spawnSync('docker', ['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}', tag], { encoding: 'utf8' });
  if (existing.status !== 0) throw Error('Docker image inventory unavailable');

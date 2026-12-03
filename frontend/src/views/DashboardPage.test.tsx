@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { catalogApi } from '../api/catalogApi'
-import type { StoreLocationDto } from '../api/types'
+import { ApiError, type StoreLocationDto } from '../api/types'
 import dashboardMock from '../mocks/dashboard.json'
 import { renderPage } from '../test/render'
 import { DashboardPage } from './DashboardPage'
@@ -16,6 +16,16 @@ vi.mock('../components/dashboard/StoreMap', () => ({
 
 describe('DashboardPage', () => {
   afterEach(() => vi.restoreAllMocks())
+
+  it.each([
+    ['ru', 'Данные о ценах ещё не опубликованы'],
+    ['kk', 'Баға деректері әлі жарияланған жоқ'],
+  ])('shows the unpublished state without a snapshot date in %s', async (lang, message) => {
+    vi.spyOn(catalogApi, 'getDashboard').mockRejectedValue(new ApiError(500, 'catalog data has not been published'))
+    renderPage(<DashboardPage />, `/${lang}/dashboard`)
+    expect(await screen.findByTestId('empty-state')).toHaveTextContent(message)
+    expect(screen.queryByTestId('summary-card')).not.toBeInTheDocument()
+  })
 
   it('shows summary cards from the dashboard', async () => {
     renderPage(<DashboardPage />, '/ru/dashboard')

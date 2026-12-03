@@ -38,11 +38,13 @@ export function run(label, command, args = [], options = {}) {
   console.log(`${label}: PASS`);
   return output.trim();
 }
-export function localURL(value) {
+export function localURL(value, { allowDisposableShymkent = false } = {}) {
   let u;
   try { u = new URL(value); } catch { throw new Error('invalid local CI target'); }
+  const databaseAllowed = /^\/part(?:04_fixture|04_security|04_reader_rollback|08|10_security|11_recovery|13_retention|14_identities)$/.test(u.pathname)
+    || (allowDisposableShymkent && u.pathname === '/shymkent');
   if (u.protocol !== 'postgres:' || !['127.0.0.1', '[::1]'].includes(u.hostname)
-      || !u.port || !/^\/part(?:04_fixture|04_security|04_reader_rollback|08|10_security|11_recovery|13_retention|14_identities)$/.test(u.pathname)
+      || !u.port || !databaseAllowed
       || u.username !== 'postgres' || u.password !== 'ci-local-only'
       || u.search !== '?sslmode=disable' || u.hash) throw new Error('refusing non-CI target');
   return u;

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { catalogApi } from '../api/catalogApi'
+import { ApiError } from '../api/types'
 import mockCategories from '../mocks/categories.json'
 import mockProducts from '../mocks/products.json'
 import mockSzpt from '../mocks/szpt.json'
@@ -70,6 +71,18 @@ describe('sitemap', () => {
     const getProducts = vi.spyOn(catalogApi, 'getProducts').mockResolvedValue([base])
     expect((await sitemap()).filter(e => e.url.includes('/products/'))).toHaveLength(2)
     expect(getProducts).toHaveBeenCalledTimes(1)
+  })
+
+  it('lists static pages without inventing lastmod before the first publication', async () => {
+    vi.spyOn(catalogApi, 'getDashboard').mockRejectedValue(new ApiError(500, 'catalog data has not been published'))
+    vi.spyOn(catalogApi, 'getCategories').mockResolvedValue([])
+    vi.spyOn(catalogApi, 'getProducts').mockResolvedValue([])
+    vi.spyOn(catalogApi, 'getSzptGroups').mockResolvedValue([])
+    const entries = await sitemap()
+    const catalog = entries.find(entry => entry.url.endsWith('/ru/catalog'))
+    expect(catalog).toBeDefined()
+    expect(catalog?.lastModified).toBeUndefined()
+    expect(entries.some(entry => entry.url.includes('/products/'))).toBe(false)
   })
 
   it('lists static pages, every category and every product in both languages', async () => {

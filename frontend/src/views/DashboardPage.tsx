@@ -9,7 +9,7 @@ import type { DashboardDto, PriceSpreadDto, StoreLocationDto } from '../api/type
 import { Baskets } from '../components/dashboard/Baskets'
 import { Button } from '../components/ui/Button'
 import { DashboardSkeleton } from '../components/ui/Skeleton'
-import { ErrorState, LoadingState } from '../components/ui/States'
+import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
 import { basketLine } from '../lib/basketText'
 import { summarizeBaskets, type BasketSummary } from '../lib/baskets'
 import { formatDate, formatPercent, formatPrice } from '../lib/format'
@@ -45,8 +45,19 @@ export function DashboardPageLoading() {
   )
 }
 
+export function DashboardUnpublished() {
+  const { t } = useTranslation()
+  return (
+    <>
+      <DashboardTitle />
+      <div className="mt-6"><EmptyState title={t('dashboard.unpublished')} /></div>
+    </>
+  )
+}
+
 export function DashboardPage() {
   const dashboard = useDashboard()
+  if (dashboard.data === null) return <DashboardUnpublished />
 
   return (
     <>

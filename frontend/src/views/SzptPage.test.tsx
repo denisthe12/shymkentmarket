@@ -123,8 +123,12 @@ describe('SZPT routes', () => {
     expect(connection).toHaveBeenCalledOnce()
   })
 
-  it('is a 404, not a redirect loop, when no group has products', async () => {
+  it.each(['ru', 'kk'])('renders the empty section in %s before publication', async (lang) => {
     vi.spyOn(catalogApi, 'getSzptGroups').mockResolvedValue([])
-    await expect(SzptIndexRoute({ params: Promise.resolve({ lang: 'ru' }), searchParams: Promise.resolve({}) })).rejects.toThrow('NEXT_NOT_FOUND')
+    const page = await SzptIndexRoute({ params: Promise.resolve({ lang }), searchParams: Promise.resolve({}) })
+    renderPage(page, `/${lang}/szpt`)
+    const { t } = getI18n(lang === 'kk' ? 'kk' : 'ru')
+    expect(screen.getByRole('heading', { name: t('szpt.title') })).toBeInTheDocument()
+    expect(screen.getByTestId('empty-state')).toHaveTextContent(t('home.empty'))
   })
 })

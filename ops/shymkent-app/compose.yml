@@ -1,0 +1,38 @@
+name: shymkent-app
+services:
+  api:
+    image: ${SHYMKENT_API_IMAGE:?required}
+    restart: unless-stopped
+    env_file: /etc/shymkent/app/api.env
+    networks:
+      app:
+        aliases: [shymkent-api]
+      production: {}
+    ports: ['127.0.0.1:18080:8080']
+    mem_limit: 512m
+    read_only: true
+    tmpfs: ['/tmp:rw,noexec,nosuid,size=16m']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/health/ready']
+      interval: 10s
+      timeout: 7s
+      start_period: 10s
+      retries: 3
+    logging: {driver: local}
+  frontend:
+    image: ${SHYMKENT_FRONTEND_IMAGE:?required}
+    restart: unless-stopped
+    env_file: /etc/shymkent/app/frontend.env
+    networks: [app]
+    ports: ['127.0.0.1:13000:3000']
+    mem_limit: 768m
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    logging: {driver: local}
+networks:
+  app: {}
+  production:
+    name: shymkent-production
+    external: true

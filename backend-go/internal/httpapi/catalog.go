@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"adilbaga/backend-go/internal/catalog"
+	"adilbaga/backend-go/internal/dashboard"
 	"adilbaga/backend-go/internal/middleware"
 	"encoding/json"
 	"errors"
@@ -91,5 +92,10 @@ func (d Dependencies) product(w http.ResponseWriter, r *http.Request) {
 }
 func (d Dependencies) dashboard(w http.ResponseWriter, r *http.Request) {
 	value, err := d.Dashboard.GetDashboard(r.Context())
+	// The v1 success envelope requires a real snapshot date-time.
+	if errors.Is(err, dashboard.ErrNotPublished) {
+		middleware.WriteErrorMessage(w, http.StatusInternalServerError, dashboard.ErrNotPublished.Error())
+		return
+	}
 	respondRequest(w, r, value, err)
 }

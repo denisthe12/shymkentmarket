@@ -62,7 +62,7 @@ rtk curl http://127.0.0.1:18080/health/ready
 | `RATE_LIMIT_RPS` / `RATE_LIMIT_BURST` | По умолчанию 20 / 40. |
 | `VOICE_RATE_LIMIT_RPS`, `VOICE_RATE_LIMIT_BURST`, `VOICE_MAX_CONCURRENCY` | По умолчанию 2, 4 и 4. |
 
-В production код требует HTTPS CORS, restricted database identity, Redis и Gemini. Унаследованное имя `aktau_api_runtime` — техническое ограничение текущей конфигурации и фикстур. Идентификация базы и сервисов Шымкента входит в будущую release-задачу. Для локального GET-профиля провайдеры Voice не нужны.
+В production обязательны HTTPS CORS и ограниченная роль БД. Для Шымкента установите `PRODUCTION_DB_PROFILE=shymkent`: каждое физическое подключение проверяет БД `shymkent` и логин `shymkent_api` в группе `aktau_api_reader`. Унаследованный профиль по умолчанию проверяет логин `aktau_api_runtime`. Voice включён по умолчанию и требует Gemini и Redis в production. Явный `VOICE_ENABLED=false` отключает клиентов провайдеров и оставляет GET и readiness доступными.
 
 ## HTTP и диагностика
 

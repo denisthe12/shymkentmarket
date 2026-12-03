@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"adilbaga/backend-go/internal/catalog"
 	"adilbaga/backend-go/internal/szpt"
@@ -86,6 +87,9 @@ func (r *Repository) ListGroups(ctx context.Context) ([]szpt.Group, error) {
 		return nil, err
 	}
 	reader, snapshotID, end, err := r.snapshotReader(ctx)
+	if errors.Is(err, ErrNoPublishedSnapshot) {
+		return []szpt.Group{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +147,12 @@ func (r *Repository) ListSzptProducts(ctx context.Context, q szpt.Query) ([]szpt
 		return nil, err
 	}
 	reader, snapshotID, end, err := r.snapshotReader(ctx)
+	if errors.Is(err, ErrNoPublishedSnapshot) {
+		if len(q.Sizes) > 0 {
+			return nil, catalog.ErrInvalidQuery
+		}
+		return []szpt.Product{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

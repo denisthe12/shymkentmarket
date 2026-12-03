@@ -4,7 +4,10 @@ package dashboard
 import (
 	"adilbaga/backend-go/internal/catalog"
 	"context"
+	"errors"
 )
+
+var ErrNotPublished = errors.New("catalog data has not been published")
 
 type Summary struct {
 	CanonicalProducts   int    `json:"canonicalProducts"`

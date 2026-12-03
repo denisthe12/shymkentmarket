@@ -8,7 +8,7 @@ import { ProductGrid } from '../components/product/ProductGrid'
 import { LoadMore } from '../components/catalog/LoadMore'
 import { AUTO_PAGES } from '../lib/loadMore'
 import { CategoryTilesSkeleton, ProductGridSkeleton } from '../components/ui/Skeleton'
-import { ErrorState, LoadingState } from '../components/ui/States'
+import { EmptyState, ErrorState, LoadingState } from '../components/ui/States'
 
 export function CatalogPage() {
   const { t } = useTranslation()
@@ -30,6 +30,7 @@ export function CatalogPage() {
           </LoadingState>
         )}
         {categories.isError && <ErrorState onRetry={() => categories.refetch()} />}
+        {categories.data?.length === 0 && <EmptyState title={t('home.empty')} />}
         {categories.data && <CategoryTiles categories={categories.data} szptGroup={szpt.data?.[0]?.slug ?? null} />}
       </section>
 

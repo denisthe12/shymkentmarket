@@ -18,6 +18,9 @@ ORDER BY c.slug ASC`
 // Only categories with a usable offer in the latest published snapshot are public.
 func (r *Repository) ListCategories(ctx context.Context) ([]catalog.Category, error) {
 	reader, snapshotID, end, err := r.snapshotReader(ctx)
+	if errors.Is(err, ErrNoPublishedSnapshot) {
+		return []catalog.Category{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +90,16 @@ AND EXISTS (SELECT 1 FROM public.offers o WHERE o."snapshotId"=$3 AND o."canonic
 
 func (r *Repository) GetFilterSchema(ctx context.Context, slug string) (catalog.FilterSchema, error) {
 	reader, snapshotID, end, err := r.snapshotReader(ctx)
+	if errors.Is(err, ErrNoPublishedSnapshot) {
+		var exists bool
+		if err := r.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM public.categories WHERE slug=$1)", slug).Scan(&exists); err != nil {
+			return catalog.FilterSchema{}, databaseError(err)
+		}
+		if !exists {
+			return catalog.FilterSchema{}, catalog.ErrNotFound
+		}
+		return catalog.FilterSchema{Category: slug, Filters: []catalog.FilterDefinition{}}, nil
+	}
 	if err != nil {
 		return catalog.FilterSchema{}, err
 	}

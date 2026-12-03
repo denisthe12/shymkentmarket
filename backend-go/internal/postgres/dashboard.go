@@ -4,6 +4,9 @@ import (
 	"adilbaga/backend-go/internal/dashboard"
 	"context"
 	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var _ dashboard.Repository = (*Repository)(nil)
@@ -69,6 +72,9 @@ func (r *Repository) GetDashboard(ctx context.Context) (dashboard.Dashboard, err
 	var result dashboard.Dashboard
 	var raw []byte
 	if err := r.db.QueryRow(ctx, dashboardSQL).Scan(&raw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return result, dashboard.ErrNotPublished
+		}
 		return result, databaseError(err)
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {

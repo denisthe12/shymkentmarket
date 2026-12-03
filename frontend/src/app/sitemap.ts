@@ -1,6 +1,6 @@
 import type { MetadataRoute } from 'next'
 import { connection } from 'next/server'
-import { catalogApi } from '../api/catalogApi'
+import { catalogApi, getDashboardSnapshot } from '../api/catalogApi'
 import type { ProductCardDto } from '../api/types'
 import { AUTHORS, blogPagePath, isIndexable, postPath, totalPages } from '../content/blog'
 import { POSTS } from '../content/blog/posts'
@@ -67,11 +67,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   await connection()
   const [categories, dashboard, products, szptGroups] = await Promise.all([
     catalogApi.getCategories(),
-    catalogApi.getDashboard(),
+    getDashboardSnapshot(),
     allProducts(),
     catalogApi.getSzptGroups(),
   ])
-  const snapshot = dashboard.summary.snapshotAt
+  const snapshot = dashboard?.summary.snapshotAt
 
   return [
     ...blogEntries(),

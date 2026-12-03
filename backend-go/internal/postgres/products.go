@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"adilbaga/backend-go/internal/catalog"
@@ -115,6 +116,12 @@ func (r *Repository) ListProducts(ctx context.Context, q catalog.ProductQuery) (
 		return nil, err
 	}
 	reader, snapshotID, end, err := r.snapshotReader(ctx)
+	if errors.Is(err, ErrNoPublishedSnapshot) {
+		if len(q.Filters) > 0 {
+			return nil, catalog.ErrInvalidQuery
+		}
+		return []catalog.Product{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +136,9 @@ func (r *Repository) GetProductByID(ctx context.Context, id string) (catalog.Pro
 		return catalog.Product{}, catalog.ErrNotFound
 	}
 	reader, snapshotID, end, err := r.snapshotReader(ctx)
+	if errors.Is(err, ErrNoPublishedSnapshot) {
+		return catalog.Product{}, catalog.ErrNotFound
+	}
 	if err != nil {
 		return catalog.Product{}, err
 	}

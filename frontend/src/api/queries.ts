@@ -1,5 +1,5 @@
 import { infiniteQueryOptions, queryOptions, useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
-import { catalogApi } from './catalogApi'
+import { catalogApi, getDashboardSnapshot } from './catalogApi'
 import type { DashboardDto, ProductCardDto, ProductQuery, SzptProductDto, SzptQuery } from './types'
 
 export const PAGE_SIZE = 24
@@ -48,7 +48,7 @@ export const productPagesQuery = (query: PagedQuery) =>
   })
 
 export const dashboardQuery = () =>
-  queryOptions({ queryKey: queryKeys.dashboard, queryFn: catalogApi.getDashboard, ...STATIC })
+  queryOptions({ queryKey: queryKeys.dashboard, queryFn: getDashboardSnapshot, ...STATIC })
 
 export const szptGroupsQuery = () =>
   queryOptions({ queryKey: queryKeys.szptGroups, queryFn: catalogApi.getSzptGroups, ...STATIC })
@@ -120,7 +120,7 @@ export const dealIds = (dashboard: DashboardDto): string[] => dashboard.priceSpr
  * и меньше работы главному потоку при гидрации на телефоне
  */
 export const dealIdsQuery = () =>
-  queryOptions({ queryKey: queryKeys.dealIds, queryFn: () => catalogApi.getDashboard().then(dealIds), ...STATIC })
+  queryOptions({ queryKey: queryKeys.dealIds, queryFn: () => getDashboardSnapshot().then(snapshot => snapshot ? dealIds(snapshot) : []), ...STATIC })
 
 export const useDealIds = () => useQuery(dealIdsQuery())
 

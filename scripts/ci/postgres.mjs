@@ -28,13 +28,16 @@ export async function postgres(task, databases = DATABASES) {
     });
     const binding = docker('loopback binding', ['port', name, '5432/tcp']);
     if (!/^127\.0\.0\.1:\d+$/.test(binding)) throw new Error('unsafe PG binding');
+    // A database named like the VPS database is allowed solely inside this
+    // newly owned container, on the loopback port derived from Docker.
+    const localTarget = value => localURL(value, { allowDisposableShymkent: databases.includes('shymkent') });
     const url = (db, user = 'postgres') => {
       const value = `postgres://${user}:ci-local-only@${binding}/${db}?sslmode=disable`;
-      localURL(value.replace(`${user}:`, 'postgres:'));
+      localTarget(value.replace(`${user}:`, 'postgres:'));
       return value;
     };
     const sql = (db, text) => {
-      localURL(url(db));
+      localTarget(url(db));
       return docker(`local SQL ${db}`, ['exec', '-i', name, 'psql', '-X', '-v', 'ON_ERROR_STOP=1',
         '-U', 'postgres', '-d', db, '-qAt'], { input: text });
     };
@@ -43,7 +46,7 @@ export async function postgres(task, databases = DATABASES) {
     run('Prisma frozen install', 'pnpm', ['install', '--frozen-lockfile'], { cwd: join(root, 'backend') });
     for (const db of databases) {
       docker(`create ${db}`, ['exec', name, 'createdb', '-U', 'postgres', db]);
-      const target = url(db); localURL(target);
+      const target = url(db); localTarget(target);
       run(`Prisma migrate deploy ${db}`, 'pnpm', ['exec', 'prisma', 'migrate', 'deploy'],
         { cwd: join(root, 'backend'), env: { ...env, DATABASE_URL: target, DIRECT_URL: target } });
       const applied = sql(db, 'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name;');
