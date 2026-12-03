@@ -66,6 +66,43 @@ describe('applyDecisions weight mismatch', () => {
   })
 })
 
+describe('Arbuz attach admission', () => {
+  const id = 'ARBUZ:attach-test'
+  const milk = { ...item(1, 'Молоко Лактель 2,5% 1 л', []), id }
+  const decision = { ...dec(1, 'c_milk1', 0.99), id }
+  const target = { ...cand('c_milk1'), weightKnown: true }
+
+  it('attaches a verified piece to the existing card without changing the card', () => {
+    const result = applyDecisions(base, 'ARBUZ', [{ ...milk, candidates: [target] }], [decision])
+    expect(result.stats.attached).toBe(1)
+    expect(result.dict.products[id]).toBe(target.key)
+    expect(result.dict.canonicals[target.key]).toEqual(base.canonicals[target.key])
+  })
+
+  it.each([false, undefined])('rejects an unknown weight basis (%s)', weightKnown => {
+    const result = applyDecisions(base, 'ARBUZ', [{ ...milk, candidates: [{ ...target, weightKnown }] }], [decision])
+    expect(result.stats).toMatchObject({ attached: 0, rejectedWeight: 1 })
+  })
+
+  it.each(['dairy', 'other'] as const)('keeps %s from attaching to a milk canonical', category => {
+    const result = applyDecisions(base, 'ARBUZ', [{ ...milk, candidates: [{ ...target, category }] }], [{ ...decision, category }])
+    expect(result.stats).toMatchObject({ attached: 0, rejectedOutsideCandidates: 1 })
+    expect(result.dict.canonicals[result.dict.products[id]!]!.category).toBe(category)
+  })
+
+  it.each(['weightGrams', 'volumeMl', 'packageCount'] as const)('rejects a weighted attach to a card with %s', key => {
+    const fixture = { ...base, canonicals: { ...base.canonicals, c_milk1: card('Молоко', 'milk', { [key]: 250 }) } }
+    const result = applyDecisions(fixture, 'ARBUZ', [{ ...milk, weighted: true, candidates: [{ ...target, weighted: true }] }], [decision])
+    expect(result.stats).toMatchObject({ attached: 0, rejectedSize: 1 })
+  })
+
+  it('attaches a verified weighted product to a canonical without package attributes', () => {
+    const fixture = { ...base, canonicals: { ...base.canonicals, c_milk1: card('Молоко', 'milk', { fatPercent: 2.5 }) } }
+    const result = applyDecisions(fixture, 'ARBUZ', [{ ...milk, weighted: true, candidates: [{ ...target, weighted: true }] }], [decision])
+    expect(result.stats.attached).toBe(1)
+  })
+})
+
 describe('applyDecisions', () => {
   const i1 = item(1, 'Молоко Лактель 2,5% 1 л', [cand('c_milk1')])
   const same = (r: ReturnType<typeof applyDecisions>) => {

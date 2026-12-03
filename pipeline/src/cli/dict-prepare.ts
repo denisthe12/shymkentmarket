@@ -44,6 +44,25 @@ const others: SourceFile[] = otherChains.map((c) => {
   return f
 })
 const weightedCards = weightedCardKeys(dict, [file, ...others])
+// Arbuz requires evidence for every member of a candidate canonical.
+const unknownWeightCards = new Set<string>()
+if (store === 'ARBUZ') {
+  const knownWeight = new Map<string, boolean>()
+  for (const source of others) {
+    for (const p of source.products) {
+      if (typeof p.rawPayload.isWeighted === 'boolean') {
+        knownWeight.set(identity(source.storeCode, p.sourceProductId), isVariableWeight(source.storeCode, p))
+      }
+    }
+  }
+  const memberCards = new Set(Object.values(dict.products))
+  for (const key of Object.keys(dict.canonicals)) if (!memberCards.has(key)) unknownWeightCards.add(key)
+  for (const [id, key] of Object.entries(dict.products)) {
+    const weighted = knownWeight.get(id)
+    if (weighted === undefined || weighted !== weightedCards.has(key)) unknownWeightCards.add(key)
+  }
+}
+
 
 // Повторный запуск готовит только новые товары: уже сопоставленные (<STORE>:* в словаре) пропускаются
 const fresh = file.products.filter((p) => !(identity(store, p.sourceProductId) in dict.products))
@@ -53,7 +72,9 @@ const items: MatchItem[] = fresh
   .filter((p) => !paired.has(identity(store, p.sourceProductId)))
   .map((p) => ({
     id: identity(store, p.sourceProductId), name: p.name, sourceCategoryPath: p.sourceCategoryPath,
-    candidates: buildCandidates(dict, p.name, scope, 8, weightedCards), weighted: isVariableWeight(store, p),
+    candidates: buildCandidates(dict, p.name, scope, 8, weightedCards).map(candidate =>
+      store === 'ARBUZ' ? { ...candidate, weightKnown: !unknownWeightCards.has(candidate.key) } : candidate),
+    weighted: isVariableWeight(store, p),
   }))
 
 const dir = resolve(agentDir(), `${lower}-match`)
