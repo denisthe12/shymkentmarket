@@ -1,0 +1,49 @@
+# Shymkent PostgreSQL on a single Docker host. The database port is never published:
+# clients reach it only through `docker exec` or by joining the shymkent-production network.
+# Required variables (no defaults on purpose):
+#   PG_IMAGE         pinned image reference, tag plus digest
+#   PGDATA_HOST_DIR  absolute host directory for the data, owned by the image's postgres UID
+#   SECRETS_DIR      absolute host directory holding the 0600 secret files
+name: shymkent-db
+services:
+  postgres:
+    image: ${PG_IMAGE:?set PG_IMAGE to a pinned postgres image reference}
+    container_name: shymkent-postgres
+    restart: unless-stopped
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgres.conf"]
+    environment:
+      POSTGRES_DB: shymkent
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser
+    secrets:
+      - pg_superuser
+    volumes:
+      - type: bind
+        source: ${PGDATA_HOST_DIR:?set PGDATA_HOST_DIR to an absolute path}
+        target: /var/lib/postgresql/data
+      - type: bind
+        source: ./postgres.conf
+        target: /etc/postgresql/postgres.conf
+        read_only: true
+    networks:
+      - production
+    mem_limit: 1g
+    shm_size: 256m
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shymkent"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+networks:
+  production:
+    name: shymkent-production
+secrets:
+  pg_superuser:
+    file: ${SECRETS_DIR:?set SECRETS_DIR to an absolute path}/pg_superuser
