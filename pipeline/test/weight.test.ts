@@ -24,6 +24,21 @@ describe('isVariableWeight', () => {
     expect(isVariableWeight('FMART', { name: 'Картофель', rawPayload: { priceUnit: 'kg' } })).toBe(false)
     expect(isVariableWeight('FMART', { name: 'Картофель', rawPayload: { priceUnit: 'kg', weightSource: 'fresh500' } })).toBe(false)
   })
+  it.each([
+    [{ isWeighted: true, priceUnit: 'kg' }, true],
+    [{ isWeighted: true, priceUnit: null }, false],
+    [{ isWeighted: true }, false],
+    [{ isWeighted: true, priceUnit: 'piece' }, false],
+    [{ isWeighted: false, priceUnit: 'kg' }, false],
+    [{ isWeighted: 'true', priceUnit: 'kg' }, false],
+    [{ isWeighted: null, priceUnit: 'kg' }, false],
+    [{ priceUnit: 'kg' }, false],
+    [{ isWeighted: 1, priceUnit: 'kg' }, false],
+    [{ isWeighted: true, priceUnit: 'KG' }, false],
+    [{ isWeighted: true, priceUnit: '' }, false],
+  ] as const)('ARBUZ applies the strict kilogram rule for %o', (rawPayload, weighted) => {
+    expect(isVariableWeight('ARBUZ', { name: 'Тестовый товар', rawPayload })).toBe(weighted)
+  })
   it('other chains are never weighted, even with the flag', () => {
     expect(isVariableWeight('STORE_A' as StoreCode, { name: 'Картофель', rawPayload: { isWeighted: true, priceUnit: 'kg' } })).toBe(false)
   })
