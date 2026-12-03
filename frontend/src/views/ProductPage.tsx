@@ -167,7 +167,7 @@ function Offers({ product, offers, compared }: { product: ProductCardDto; offers
                 style={{ backgroundColor: storeColor(offer.storeCode) }}
               />
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{offer.storeName}</span>
+                <span className="block truncate font-medium">{offer.storeCode === 'ARBUZ' ? t('priceProvenance.arbuz') : offer.storeName}</span>
                 {!compared ? (
                   <Badge tone="neutral" className="mt-1">
                     {t('product.onlyStore')}

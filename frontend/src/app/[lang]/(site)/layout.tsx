@@ -1,6 +1,7 @@
 import { Header } from '../../../components/layout/Header'
 import { Main } from '../../../components/layout/Main'
 import { NavigationPreview } from '../../../components/layout/NavigationPreview'
+import { PriceProvenance } from '../../../components/layout/PriceProvenance'
 import { SitePage } from '../../../components/layout/SitePage'
 import { TabBar } from '../../../components/layout/TabBar'
 
@@ -10,6 +11,7 @@ export default function SiteLayout({ children }: LayoutProps<'/[lang]'>) {
     <SitePage>
       <Header />
       <Main>
+        <PriceProvenance />
         <NavigationPreview>{children}</NavigationPreview>
       </Main>
       <TabBar />

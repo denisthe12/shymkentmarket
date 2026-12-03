@@ -31,7 +31,7 @@ export function Baskets({ baskets }: { baskets: BasketSummary[] }) {
           >
             <p className="flex items-center gap-2 font-semibold">
               <span aria-hidden="true" className="size-3 shrink-0 rounded-full" style={{ backgroundColor: storeColor(basket.storeCode) }} />
-              {basket.storeName}
+              {basket.storeCode === 'ARBUZ' ? t('priceProvenance.arbuz') : basket.storeName}
             </p>
             <p
               data-testid="basket-total"

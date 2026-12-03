@@ -86,7 +86,7 @@ export function ProductCard({ product, unitPrice, soldByWeight = false }: Props)
               }`}
             >
               <span className="truncate">
-                {offer.storeName}
+                {offer.storeCode === 'ARBUZ' ? t('priceProvenance.arbuz') : offer.storeName}
                 {isBest && <span className="sr-only">, {t('card.lowest')}</span>}
               </span>
               <span className="shrink-0 tabular">{formatPrice(offer.price)}
