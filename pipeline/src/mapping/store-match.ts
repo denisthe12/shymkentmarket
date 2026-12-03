@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Attributes } from '../agent/classify.js'
 import { isCategorySlug, type CategorySlug } from '../agent/taxonomy.js'
 import { extractFat, extractSize, normalizeText } from '../agent/units.js'
+import { DEFAULT_PUBLISH_CATEGORIES } from './scope.js'
 import type { StoreCode } from '../types.js'
 import { canonicalKey, DictionarySchema, storeCategoryKey, type Dictionary, type DictionaryCanonical } from './dictionary.js'
 
@@ -11,7 +12,7 @@ import { canonicalKey, DictionarySchema, storeCategoryKey, type Dictionary, type
  * applyDecisions проверяет решение и добавляет записи, не меняя существующих.
  */
 
-export type MatchCandidate = { key: string; name: string; brand: string | null; category: CategorySlug; attributes: Attributes; weighted: boolean }
+export type MatchCandidate = { key: string; name: string; brand: string | null; category: CategorySlug; attributes: Attributes; weighted: boolean; weightKnown?: boolean }
 export type MatchItem = { id: string; name: string; sourceCategoryPath: string[]; candidates: MatchCandidate[]; weighted: boolean }
 
 export const MatchDecisionSchema = z.object({
@@ -27,7 +28,8 @@ export type ApplyStats = {
   rejectedOutsideCandidates: number; rejectedSize: number; rejectedWeight: number; sameStoreConflicts: number; rejectedName: number
 }
 
-const SIZE_KEYS = ['weightGrams', 'volumeMl', 'packageCount', 'fatPercent'] as const
+const PACKAGE_KEYS = ['weightGrams', 'volumeMl', 'packageCount'] as const
+const SIZE_KEYS = [...PACKAGE_KEYS, 'fatPercent'] as const
 
 /** Размер и жирность по названию: regex — источник истины, как в agent/classify.ts */
 export function itemAttributes(name: string): Attributes {
@@ -159,13 +161,19 @@ export function applyDecisions(base: Dictionary, store: StoreCode, items: MatchI
     if (!isCategorySlug(d.category)) throw new Error(`applyDecisions: ${item.id}: unknown category ${d.category}`)
     const category = d.category as CategorySlug
     const attrs = itemAttributes(item.name)
+    const arbuzWeighted = store === 'ARBUZ' && item.weighted
+    if (arbuzWeighted) for (const key of PACKAGE_KEYS) delete attrs[key]
 
     let attachTo: string | null = null
     let pending = false
     if (d.match !== null) {
       const card = canonicals[d.match]
-      if (!item.candidates.some((c) => c.key === d.match) || !card) stats.rejectedOutsideCandidates++
-      else if (item.candidates.find((c) => c.key === d.match)!.weighted !== item.weighted) stats.rejectedWeight++
+      const candidate = item.candidates.find((c) => c.key === d.match)
+      if (!candidate || !card) stats.rejectedOutsideCandidates++
+      else if (store === 'ARBUZ' && (!DEFAULT_PUBLISH_CATEGORIES.includes(category) ||
+        card.category !== category || candidate.category !== card.category || card.review !== 'approved')) stats.rejectedOutsideCandidates++
+      else if (candidate.weighted !== item.weighted || (store === 'ARBUZ' && candidate.weightKnown !== true)) stats.rejectedWeight++
+      else if (arbuzWeighted && PACKAGE_KEYS.some(key => card.attributes[key] !== undefined)) stats.rejectedSize++
       else if (sizeConflict(attrs, card.attributes)) stats.rejectedSize++
       else if (d.confidence >= 0.95) {
         if (withStore.has(d.match)) stats.sameStoreConflicts++
@@ -183,6 +191,7 @@ export function applyDecisions(base: Dictionary, store: StoreCode, items: MatchI
     const key = canonicalKey([item.id])
     if (canonicals[key]) throw new Error(`applyDecisions: canonical key collision ${key} for ${item.id}`)
     const nameOk = displayNameOk(d.displayName, attrs, item.weighted)
+    if (arbuzWeighted && !nameOk) throw new Error(`applyDecisions: ${item.id}: weighted display name contains a size or conflicting attributes`)
     if (!nameOk) stats.rejectedName++
     canonicals[key] = {
       name: nameOk ? d.displayName : item.name, brand: d.brand, category, attributes: attrs as Record<string, number>,

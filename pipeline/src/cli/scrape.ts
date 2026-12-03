@@ -75,6 +75,10 @@ const SCRAPERS: Partial<Record<StoreCode, Scraper>> = {
 
 const args = parseScrapeArgs(process.argv.slice(2))
 const code = args?.code as StoreCode
+if (code === 'ARBUZ') {
+  console.error('[ARBUZ] Use the isolated manual Arbuz entry point in the PART_04 report')
+  process.exit(1)
+}
 const scraper = STORE_CODES.includes(code) ? SCRAPERS[code] : undefined
 if (!args || !scraper) { console.error(`usage: scrape <${Object.keys(SCRAPERS).join('|')}> [--accept-drop]`); process.exit(2) }
 let file: SourceFile

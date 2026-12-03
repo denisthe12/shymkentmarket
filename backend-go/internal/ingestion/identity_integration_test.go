@@ -58,7 +58,7 @@ func TestLocalIdentityStoreSet(t *testing.T) {
 	defer cancel()
 	admin, writer := identityConn(t, ctx, adminURL), identityConn(t, ctx, writerURL)
 	// The test defines its own set of stores: drop the chain the migrations add.
-	if _, err := admin.Exec(ctx, `DELETE FROM stores WHERE code IN ('GRAMAD','FMART')`); err != nil {
+	if _, err := admin.Exec(ctx, `DELETE FROM stores WHERE code IN ('GRAMAD','FMART','ARBUZ')`); err != nil {
 		t.Fatal("stores unavailable")
 	}
 	seedStores(t, ctx, admin, "STORE_A", "STORE_B")

@@ -308,6 +308,14 @@ describe('dict:prepare / dict:apply-decisions', () => {
       expect(dict.storeCategories[key]).toBe('other')
       expect(dict.storeCategories['MAGNUM|keep']).toBe('milk')
     })
+    it('seeds all 19 Arbuz leaves with a non-publishing fallback', () => {
+      const p = resolve(dirs().mapping, 'dictionary.json')
+      expect(run('dict-seed-categories.ts', ['ARBUZ']).code).toBe(0)
+      const dict = JSON.parse(readFileSync(p, 'utf8'))
+      const entries = Object.entries(dict.storeCategories).filter(([key]) => key.startsWith('ARBUZ|'))
+      expect(entries).toHaveLength(19)
+      expect(new Set(entries.map(([, slug]) => slug))).toEqual(new Set(['other']))
+    })
     it('adds MAGNUM keys and rejects an unknown or missing store', () => {
       expect(run('dict-seed-categories.ts', ['MAGNUM']).code).toBe(0)
       const keys = Object.keys(JSON.parse(readFileSync(resolve(dirs().mapping, 'dictionary.json'), 'utf8')).storeCategories)

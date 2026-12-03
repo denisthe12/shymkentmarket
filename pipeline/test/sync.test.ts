@@ -74,6 +74,31 @@ describe('sync', () => {
     expect(bundle.sourceRuns.map((r) => [r.storeCode, r.productCount])).toEqual([[STORE_B, 1], [STORE_A, 1], [STORE_C, 0]])
     expect(unmapped).toEqual([])
   })
+  it('keeps three-network output intact and filters an explicitly classified Arbuz exclusion', () => {
+    const arbuz = { ...a, storeCode: 'ARBUZ' as const, product: { ...a.product, sourceProductId: 'milk-fixture' } }
+    const excluded = { ...arbuz, category: 'other' as const, product: { ...arbuz.product, sourceProductId: 'excluded-fixture' } }
+    const sources = today()
+    const arbuzMeta = { ...meta('ARBUZ'), city: 'Almaty' }
+    const fourDict = buildDictionary(buildBundle([
+      { members: [a, b], method: 'ai', confidence: 0.97, review: 'approved' },
+      { members: [f], method: 'deterministic', confidence: 1, review: 'approved' },
+      ...[arbuz, excluded].map(product => ({
+        members: [product], method: 'deterministic' as const, confidence: 1, review: 'approved' as const,
+      })),
+    ], [...sources, arbuzMeta], day0))
+    const scope = new Set(['milk'] as const)
+    expect(buildSyncBundle(sources, fourDict, day0, scope)).toEqual(buildSyncBundle(sources, dict, day0, scope))
+    const result = buildSyncBundle([...sources, { ...arbuzMeta, products: [arbuz.product, excluded.product] }], fourDict, day0, scope)
+    expect(result.unmapped).toEqual([])
+    expect(result.bundle.rawProducts.filter(p => p.storeCode === 'ARBUZ').map(p => p.sourceProductId)).toEqual(['milk-fixture'])
+  })
+  it('refuses an unclassified Arbuz SKU even outside the requested scope', () => {
+    const arbuz: SourceFile = { ...meta('ARBUZ'), city: 'Almaty', products: [
+      { ...a.product, sourceProductId: 'arbuz-test', sourceCategoryPath: ['Unclassified'] },
+    ] }
+    expect(() => buildSyncBundle([...today(), arbuz], dict, day0, new Set(['milk'])))
+      .toThrow(/ARBUZ.*no approved dictionary mapping/)
+  })
   it('refuses stale or missing source files', () => {
     const now = new Date('2026-10-07T06:00:00.000Z')
     expect(() => assertFresh(today(), [STORE_B, STORE_A, STORE_C], now, 36)).not.toThrow()

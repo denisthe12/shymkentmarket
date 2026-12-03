@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProductCardDto } from '../../api/types'
+import { renderPage } from '../../test/render'
 import { ProductCard } from './ProductCard'
 
 const product: ProductCardDto = {
@@ -50,6 +51,12 @@ describe('ProductCard', () => {
     expect(rows.map(text)).toEqual(['Magnum, самая низкая цена570 ₸', 'Store A620 ₸', 'Store B650 ₸'])
     expect(rows[0]).toHaveAttribute('data-best', 'true')
     expect(rows[1]).not.toHaveAttribute('data-best')
+  })
+
+  it.each(['ru', 'kk'])('shows the Arbuz store name without the source city in %s', (lang) => {
+    const arbuz = { storeCode: 'ARBUZ', storeName: 'Arbuz', price: 570, oldPrice: null }
+    renderPage(<ProductCard product={{ ...product, offers: [arbuz] }} />, `/${lang}/catalog`)
+    expect(within(screen.getByTestId('offer-list')).getByText('Arbuz', { exact: true })).toBeVisible()
   })
 
   it('shows saving against the most expensive store and snapshot date', () => {
