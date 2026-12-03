@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"adilbaga/backend-go/internal/catalog"
 	"adilbaga/backend-go/internal/dashboard"
 
 	"github.com/jackc/pgx/v5"
@@ -196,8 +197,24 @@ func TestLocalShymkentIdentity(t *testing.T) {
 			t.Error("read-only policy did not hold on a fresh connection")
 		}
 		initialPID = pid
-		if _, err := NewRepository(conn).GetDashboard(ctx); !errors.Is(err, dashboard.ErrNotPublished) {
+		repo := NewRepository(conn)
+		if _, err := repo.GetDashboard(ctx); !errors.Is(err, dashboard.ErrNotPublished) {
 			t.Error("empty database did not report unpublished dashboard")
+		}
+		if categories, err := repo.ListCategories(ctx); err != nil || categories == nil || len(categories) != 0 {
+			t.Error("empty snapshot must have no visible categories")
+		}
+		if schema, err := repo.GetFilterSchema(ctx, "milk"); err != nil || schema.Filters == nil || len(schema.Filters) != 0 {
+			t.Error("known category must have empty filter discovery")
+		}
+		if products, err := repo.ListProducts(ctx, catalog.ProductQuery{}); err != nil || products == nil || len(products) != 0 {
+			t.Error("empty snapshot must have no visible products")
+		}
+		if _, err := repo.GetProductByID(ctx, "missing"); !errors.Is(err, catalog.ErrNotFound) {
+			t.Error("empty product lookup must return not found")
+		}
+		if groups, err := (SzptRepository{Repository: repo}).ListGroups(ctx); err != nil || groups == nil || len(groups) != 0 {
+			t.Error("empty snapshot must have no visible SZPT groups")
 		}
 		_ = conn.Conn().Close(ctx)
 		conn.Release()
