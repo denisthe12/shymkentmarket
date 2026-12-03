@@ -1,6 +1,6 @@
 # Shymkent VPS database — stage 1 report
 
-Status: implementation and local checks done; **VPS execution (Task 6) NOT_RUN** — Owner runs the runbook.
+Status: implementation, local checks and VPS execution (Task 6) done on 2026-12-03; stage 2 not started (needs an Owner "yes").
 Design: `docs/superpowers/specs/2026-12-03-vps-database-design.md`. Plan: `docs/superpowers/plans/2026-12-03-vps-database-stage1.md`.
 
 ## Baseline
@@ -71,6 +71,19 @@ Linux (+2 compose tests PASS on host), `check-source` PASS, `git diff --check` c
 - The three mode-dependent test files skip on filesystems without `chmod`; they must run on Linux/WSL.
 - Postgres on the shared host is capped at 1 GiB; sync (stage 2) must not run concurrently with other heavy work.
 
-## Execution on the VPS
+## Execution on the VPS (2026-12-03, commands typed by Owner, output reviewed by the assistant)
 
-NOT_RUN. Stop condition: stage 2 does not start without an Owner "yes".
+| Step | Result |
+| --- | --- |
+| Read-only preflight | PASS: 5432 free, `shymkent-*` names free, no custom Docker networks or `daemon.json`, 28 GB free, 2 GB swap on, ufw only 22/80/443, `gpg` 2.4.4, Docker 29 / Compose v5 |
+| Finding: user not in the `docker` group | steps 1–5 run from a root shell (`sudo -i`); group membership not changed |
+| Finding: UID 999 belongs to a host service account | parent directory `/var/lib/shymkent` is 0700 root so that account cannot reach the data directory; runbook updated |
+| Directories, secrets (four files, 0600, 48 bytes each), public backup key imported | PASS; archive SHA-256 and key fingerprint matched the workstation values |
+| `docker compose up -d` (pinned image) | PASS: `healthy`, no host port, 5432 not listening on the host, neighbor service and nginx stayed `active` |
+| `bootstrap.sh` | PASS: 12 migrations applied |
+| `verify.sh` | PASS: all 16 checks; database 8.5 MB, 26.9 GiB free; `postgres.conf` applied (256 MB buffers, 30 connections) |
+| `backup.sh` | PASS: encrypted dump 13815 bytes and manifest, both 0600 |
+| Copy to the workstation (pull) and `restore-drill.sh` there | PASS (`restore_drill:PASS`, row counts and four store codes matched) |
+| Temporary copies in `/tmp` on the server | to be removed by Owner (listed in the runbook) |
+
+Stop condition: stage 2 (sync image, first publication) does not start without an Owner "yes".
