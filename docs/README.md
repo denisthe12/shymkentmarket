@@ -10,6 +10,7 @@
 | [Go API](../backend-go/README.md), [контрактные тесты](../contracts/README.md), [OpenAPI v1](../contracts/openapi.yaml) | Архитектура и сохранённый wire-контракт. Название и origin в OpenAPI унаследованы. |
 | [СЗПТ](production/SZPT.md) | Правила и код API. Фактическая доступность зависит от будущего каталога Шымкента. |
 | [Локальный CI](../scripts/ci/README.md), [одноразовый staging](production/STAGING_PLAN.md), [правила PR и CI Gate](production/GITHUB_BRANCH_PROTECTION.md) | Проверки без production-доступа. |
+| [PostgreSQL Шымкента на VPS (этап 1)](../ops/postgres/vps/README.md) | Runbook: контейнер, схема, проверка, зашифрованный бэкап и проба восстановления. Выполняет Owner. |
 
 Начните с [единого onboarding](developer-onboarding.md). Jira-задачи Frontend,
 Backend 1 и Backend 2 ведутся в собственных ветках и PR по общим правилам.
