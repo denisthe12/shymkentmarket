@@ -57,7 +57,7 @@ test('sync.env.example lists the production settings with empty secrets', () => 
   assert.equal(vars.INGEST_PRODUCTION_APPLY_CONFIRM, '1');
   assert.equal(vars.RETENTION_PRODUCTION_APPLY_CONFIRM, '1');
   assert.equal(vars.INGEST_MAX_STORE_DROP_PERCENT, '10');
-  assert.equal(vars.SYNC_STORES, 'MAGNUM,GRAMAD,FMART');
+  assert.equal(vars.SYNC_STORES, 'MAGNUM,GRAMAD,FMART,ARBUZ');
   assert.equal(vars.REVALIDATE_DISABLED, '1');
   assert.equal(vars.INGEST_DATABASE_URL, '');
   assert.equal(vars.RETENTION_DATABASE_URL, '');
