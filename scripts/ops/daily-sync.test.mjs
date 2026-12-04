@@ -156,3 +156,36 @@ for(const sig of ['SIGTERM','SIGINT','SIGHUP']) test(`${sig} to the process grou
     assert.equal(st.status,'running');assert.equal(st.finishedAt,null);assert.equal(st.exitCode,null);
   }finally{try{process.kill(-child.pid,'SIGKILL')}catch{}fs.rmSync(dir,{recursive:true,force:true})}
 });
+
+test('INGEST_BIN and PRUNE_BIN replace go run with identical arguments and exit semantics',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shymkent-daily-bins-'));
+  try{
+    // Tree without backend-go: the script must not need it when both binaries are given
+    const tree=path.join(dir,'repo');
+    fs.mkdirSync(path.join(tree,'pipeline','scripts'),{recursive:true});
+    fs.copyFileSync('pipeline/scripts/daily-sync.sh',path.join(tree,'pipeline','scripts','daily-sync.sh'));
+    const bin=path.join(dir,'bin');fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin,'pnpm'),'#!/bin/sh\nexit 0\n',{mode:0o700});
+    fs.writeFileSync(path.join(bin,'go'),'#!/bin/sh\necho "go called" >> "$TEST_GO_LOG"\nexit 99\n',{mode:0o700});
+    const log=path.join(dir,'calls.log'),goLog=path.join(dir,'go.log');
+    fs.writeFileSync(path.join(dir,'ingest'),'#!/bin/sh\nprintf "ingest %s\n" "$*" >> "$TEST_CALL_LOG"\ncase " $* " in *" -apply "*) exit "$TEST_APPLY_EXIT";; esac\nexit 0\n',{mode:0o700});
+    fs.writeFileSync(path.join(dir,'prune'),'#!/bin/sh\nprintf "prune %s\n" "$*" >> "$TEST_CALL_LOG"\nexit 0\n',{mode:0o700});
+    const out=path.join(dir,'out'),bundle=path.join(out,'bundle.json');
+    const run=(applyExit)=>{
+      fs.rmSync(log,{force:true});
+      return spawnSync('bash',[path.join(tree,'pipeline','scripts','daily-sync.sh')],{encoding:'utf8',timeout:10000,
+        env:{...process.env,PATH:bin+':'+process.env.PATH,TEST_CALL_LOG:log,TEST_GO_LOG:goLog,TEST_APPLY_EXIT:String(applyExit),
+          INGEST_BIN:path.join(dir,'ingest'),PRUNE_BIN:path.join(dir,'prune'),SYNC_OUT_DIR:out,
+          RETENTION_DATABASE_URL:'postgres://retention.invalid/db',RETENTION_KEEP_SNAPSHOTS:'',RUN_STATUS_DIR:''}});
+    };
+    const ok=run(0);
+    assert.equal(ok.status,0,ok.stderr);
+    assert.deepEqual(fs.readFileSync(log,'utf8').trim().split('\n'),
+      [`ingest -bundle ${bundle}`,`ingest -bundle ${bundle} -apply`,'prune -keep 14 -apply']);
+    assert.ok(!fs.existsSync(goLog),'go must not be called');
+    const bad=run(17);
+    assert.equal(bad.status,1);
+    assert.ok(!fs.readFileSync(log,'utf8').includes('prune'),'no prune after failed apply');
+    assert.ok(!fs.existsSync(goLog),'go must not be called');
+  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});
