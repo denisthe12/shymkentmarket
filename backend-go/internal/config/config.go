@@ -20,6 +20,7 @@ type Config struct {
 	DatabaseProfile  string
 	CORSOrigins      []string
 	TrustedProxies   []netip.Prefix
+	ProxyUnixSocket  bool
 	LogLevel         string
 	RateRPS          float64
 	RateBurst        int
@@ -92,6 +93,17 @@ func Load(getenv func(string) string) (Config, error) {
 			c.TrustedProxies = append(c.TrustedProxies, prefix.Masked())
 		}
 	}
+	switch getenv("ENABLE_PROXY_UNIX_SOCKET") {
+	case "", "false":
+	case "true":
+		if len(c.TrustedProxies) != 0 {
+			return Config{}, errors.New("private Unix proxy requires TCP forwarded headers to be disabled")
+		}
+		c.ProxyUnixSocket = true
+	default:
+		return Config{}, errors.New("ENABLE_PROXY_UNIX_SOCKET must be true or false")
+	}
+
 	if c.LogLevel == "" {
 		c.LogLevel = "info"
 	}

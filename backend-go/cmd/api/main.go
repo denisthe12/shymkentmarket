@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -12,6 +13,7 @@ import (
 	"adilbaga/backend-go/internal/config"
 	"adilbaga/backend-go/internal/gemini"
 	"adilbaga/backend-go/internal/httpapi"
+	"adilbaga/backend-go/internal/middleware"
 	"adilbaga/backend-go/internal/observability"
 	"adilbaga/backend-go/internal/postgres"
 	"adilbaga/backend-go/internal/redis"
@@ -58,29 +60,54 @@ func run(ctx context.Context, getenv func(string) string) error {
 	}
 	server := httpapi.Server(c, httpapi.Router(c, logger, deps), logger)
 	logger.Info("starting", "port", c.Port, "app_env", c.AppEnv)
-	return serve(ctx, server, logger)
+	if !c.ProxyUnixSocket {
+		return serve(ctx, server, logger)
+	}
+	listener, release, err := openProxySocket("/run/shymkent-proxy")
+	if err != nil {
+		return err
+	}
+	defer release()
+	server.ConnContext = middleware.ProxyConnContext
+	return serve(ctx, server, logger, listener)
 }
 
-func serve(ctx context.Context, server *http.Server, logger *slog.Logger) error {
-	errorsCh := make(chan error, 1)
-	go func() { errorsCh <- server.ListenAndServe() }()
-	select {
-	case err := <-errorsCh:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return errors.New("HTTP server failed")
-		}
-		return nil
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), httpapi.ShutdownTimeout)
-		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			_ = server.Close()
-			return errors.New("HTTP shutdown failed")
-		}
-		if err := <-errorsCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return errors.New("HTTP server failed")
-		}
-		logger.Info("shutdown_complete")
-		return nil
+func serve(ctx context.Context, server *http.Server, logger *slog.Logger, listeners ...net.Listener) error {
+	tcp, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return errors.New("TCP listener failed")
 	}
+	listeners = append(listeners, tcp)
+	defer func() {
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+	}()
+	errorsCh := make(chan error, len(listeners))
+	for _, listener := range listeners {
+		go func() { errorsCh <- server.Serve(listener) }()
+	}
+	var firstErr error
+	remaining := len(listeners)
+	select {
+	case firstErr = <-errorsCh:
+		remaining--
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), httpapi.ShutdownTimeout)
+	defer cancel()
+	if err := server.Shutdown(shutdown); err != nil {
+		_ = server.Close()
+		return errors.New("HTTP shutdown failed")
+	}
+	for range remaining {
+		if err := <-errorsCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			firstErr = err
+		}
+	}
+	if firstErr != nil && !errors.Is(firstErr, http.ErrServerClosed) {
+		return errors.New("HTTP server failed")
+	}
+	logger.Info("shutdown_complete")
+	return nil
 }

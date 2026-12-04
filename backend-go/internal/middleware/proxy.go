@@ -8,6 +8,21 @@ import (
 	"strings"
 )
 
+type proxyConnKey struct{}
+
+// ProxyConnContext marks connections accepted by the private Unix listener.
+func ProxyConnContext(ctx context.Context, conn net.Conn) context.Context {
+	if conn.LocalAddr().Network() != "unix" {
+		return ctx
+	}
+	return context.WithValue(ctx, proxyConnKey{}, true)
+}
+
+func IsProxyConn(ctx context.Context) bool {
+	trusted, _ := ctx.Value(proxyConnKey{}).(bool)
+	return trusted
+}
+
 type IPResolver struct{ trusted []netip.Prefix }
 
 func NewIPResolver(trusted []netip.Prefix) IPResolver {
@@ -68,6 +83,22 @@ func (p IPResolver) Resolve(r *http.Request) string {
 
 func (p IPResolver) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientIPKey, p.Resolve(r))))
+		var ip string
+		if IsProxyConn(r.Context()) {
+			values := r.Header.Values("X-Forwarded-For")
+			if len(values) != 1 {
+				WriteError(w, http.StatusBadRequest)
+				return
+			}
+			addr, err := netip.ParseAddr(strings.TrimSpace(values[0]))
+			if err != nil || addr.Zone() != "" {
+				WriteError(w, http.StatusBadRequest)
+				return
+			}
+			ip = addr.Unmap().String()
+		} else {
+			ip = p.Resolve(r)
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientIPKey, ip)))
 	})
 }
