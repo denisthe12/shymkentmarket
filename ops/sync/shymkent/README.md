@@ -26,19 +26,35 @@
 `ingest` требует прогон источника для **каждой** сети, зарегистрированной в БД (`MAGNUM`, `GRAMAD`, `FMART`, `ARBUZ`),
 иначе отказ `ingestion stores mismatch`: бандл из трёх сетей не опубликуется. `daily-sync.sh` скрапит только три сети,
 поэтому `sources/arbuz.json` должен лежать в каталоге данных заранее и быть не старше `SYNC_MAX_SOURCE_AGE_HOURS`
-(36 ч). Ручная загрузка Arbuz (`arbuz-manual.ts`) — отдельная задача. Пока свежего `arbuz.json` нет, публикация невозможна.
+(36 ч). Ручная загрузка Arbuz (`arbuz-manual.ts`) — отдельная процедура Owner; доставка файла на сервер описана в шаге 5.
+Пока свежего `arbuz.json` нет, публикация невозможна.
 
 ## 1. Сборка и перенос образа (рабочая станция → VPS; на VPS образы не собираются)
 
+Сборка только с чистого дерева на нужном коммите: в образ попадают файлы рабочей папки из списка `.dockerignore`, поэтому незакоммиченные правки словаря или кода образ не воспроизводимы.
+
 ```bash
+test -z "$(git status --porcelain)" || { echo "dirty tree"; exit 1; }
 TAG=shymkent-sync:$(date -u +%Y%m%d)-$(git rev-parse --short=12 HEAD)
 docker build -f ops/sync/shymkent/Dockerfile -t "$TAG" .
 docker save "$TAG" | gzip > shymkent-sync.tar.gz
 sha256sum shymkent-sync.tar.gz
 scp shymkent-sync.tar.gz <пользователь>@<сервер>:/tmp/
+
+# compose и образец окружения: на сервере репозитория нет, едут отдельным архивом
+tar czf shymkent-sync-ops.tar.gz -C ops/sync/shymkent compose.sync.yml sync.env.example
+sha256sum shymkent-sync-ops.tar.gz
+scp shymkent-sync-ops.tar.gz <пользователь>@<сервер>:/tmp/
 ```
 
 На сервере: `sha256sum /tmp/shymkent-sync.tar.gz` (значение должно совпасть), затем `gunzip -c /tmp/shymkent-sync.tar.gz | docker load`.
+Затем сверьте SHA-256 второго архива и распакуйте его (шаги 3–6 выполняются в root-оболочке `sudo -i`: env-файл `0600` принадлежит root, каталог данных принадлежит UID 10002):
+
+```bash
+install -d -m 700 /var/lib/shymkent/release/sync
+tar xzf /tmp/shymkent-sync-ops.tar.gz -C /var/lib/shymkent/release/sync
+```
+
 Предыдущий образ не удаляйте до успешного запуска: он нужен для отката.
 
 ## 2. Предпроверка сервера (только чтение)
@@ -58,7 +74,7 @@ systemctl is-active <соседний-сервис>
 ```bash
 install -d -m 700 /etc/shymkent/sync
 install -d -o 10002 -g 10002 -m 750 /var/lib/shymkent/sync /var/lib/shymkent/sync/sources
-cp ops/sync/shymkent/sync.env.example /etc/shymkent/sync/sync.env && chmod 600 /etc/shymkent/sync/sync.env
+cp /var/lib/shymkent/release/sync/sync.env.example /etc/shymkent/sync/sync.env && chmod 600 /etc/shymkent/sync/sync.env
 ```
 
 Пароли подставляйте из файлов секретов, не печатая их (имя контейнера БД и роли — как в `ops/postgres/vps/README.md`). Сначала уберите пустые заготовки, затем допишите значения:
@@ -70,20 +86,46 @@ printf 'INGEST_DATABASE_URL=postgres://shymkent_ingest:%s@shymkent-postgres:5432
 printf 'RETENTION_DATABASE_URL=postgres://shymkent_retention:%s@shymkent-postgres:5432/shymkent\n' "$(cat /etc/shymkent/secrets/retention_password)" >> /etc/shymkent/sync/sync.env
 ```
 
-Не выводите файл на экран. `REVALIDATE_DISABLED=1` оставляет кэш фронтенда без уведомления: production `ingest -apply` без этого значения
+Заголовки запросов Gramad и F-Mart (`GRAMAD_REQUEST_HEADERS`, `FMART_REQUEST_HEADERS`, JSON-объект в одну строку) без них скраперы этих сетей не стартуют; значения берутся у разработчика и вносятся в файл вручную (редактор на сервере, не через историю команд и не в чат). Не выводите файл на экран. `REVALIDATE_DISABLED=1` оставляет кэш фронтенда без уведомления: production `ingest -apply` без этого значения
 и без `REVALIDATE_*` отказывает. Настройка сброса кэша — отдельная задача.
 
 ## 4. Бэкап до запуска
 
 `backup.sh` по `ops/postgres/vps/README.md`. Без свежего бэкапа живой запуск не делается.
 
-## 5. Dry-run без записи (на готовых источниках)
+## 5. Доставка `arbuz.json`, затем dry-run без записи
 
-Положите проверенные `*.json` источников в `/var/lib/shymkent/sync/sources/` (владелец `10002`), затем:
+`arbuz.json` создаёт Owner на своей рабочей станции отдельной ручной процедурой Arbuz (`pipeline/scripts/arbuz-manual-run.sh`,
+`pipeline/src/cli/arbuz-manual.ts`; её порядок, учётные данные и параметры в репозиторий не вносятся). Ассистент этот шаг
+не выполняет. Файл нужен **свежий**: не старше 36 ч на момент `pnpm sync` (`SYNC_MAX_SOURCE_AGE_HOURS`), поэтому его доставляют
+непосредственно перед dry-run и перед живым запуском, и повторно, если между ними прошло больше суток.
+
+На рабочей станции (путь к файлу — каталог источников вашего запуска):
+
+```bash
+sha256sum arbuz.json
+scp arbuz.json <пользователь>@<сервер>:/tmp/arbuz.json
+```
+
+На сервере (root-оболочка), значения SHA-256 должны совпасть:
+
+```bash
+sha256sum /tmp/arbuz.json
+install -o 10002 -g 10002 -m 640 /tmp/arbuz.json /var/lib/shymkent/sync/sources/arbuz.json
+rm /tmp/arbuz.json
+```
+
+Файл не проверяется при копировании: формат, дубликаты `sourceProductId`, возраст и соответствие каждого товара утверждённой
+карточке словаря проверит dry-run ниже. Для Arbuz товар без утверждённого соответствия — ошибка (`ARBUZ: source product … has no
+approved dictionary mapping`), бандл не строится, ничего не публикуется. Такой файл замените, а словарь пополняйте отдельной задачей
+и новым образом.
+
+Остальные источники (`magnum.json`, `gramad.json`, `fmart.json`) для dry-run берутся из `/var/lib/shymkent/sync/sources/` (владелец `10002`).
+Если их нет, их создаёт живой запуск; для dry-run без живого запуска положите проверенные файлы так же, как `arbuz.json`. Затем:
 
 ```bash
 export SYNC_IMAGE=<загруженный тег> SYNC_DATA_DIR=/var/lib/shymkent/sync
-cd ops/sync/shymkent
+cd /var/lib/shymkent/release/sync
 docker compose -f compose.sync.yml run --rm --entrypoint bash sync -c \
   'cd /app/pipeline && pnpm sync && ingest -bundle "$SYNC_OUT_DIR/bundle.json"'
 ```
@@ -102,7 +144,7 @@ echo "exit=$?"
 
 | Код | Значение |
 | --- | --- |
-| `0` | все скраперы удачны, snapshot опубликован |
+| `0` | три скрапера (Magnum, Gramad, F-Mart) удачны, snapshot опубликован. Заранее положенные источники (`arbuz.json`) скриптом не проверяются: возраст файла контролирует только лимит 36 ч в `pnpm sync` |
 | `1` | ошибка sync/ingest или упали все скраперы; ничего не опубликовано, на сайте прежние цены |
 | `3` | опубликовано, но часть сетей взята из прошлого удачного файла (`[sync] stale stores: …`) |
 | `4` | опубликовано, очистка старых snapshot упала (`[sync] retention failed`) |

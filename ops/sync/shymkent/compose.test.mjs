@@ -60,6 +60,9 @@ test('sync.env.example lists the production settings with empty secrets', () => 
   assert.equal(vars.SYNC_STORES, 'MAGNUM,GRAMAD,FMART,ARBUZ');
   assert.equal(vars.REVALIDATE_DISABLED, '1');
   assert.equal(vars.INGEST_DATABASE_URL, '');
+  // Gramad and F-Mart scrapers refuse to start without their request headers (JSON object); they stay out of git
+  assert.equal(vars.GRAMAD_REQUEST_HEADERS, '');
+  assert.equal(vars.FMART_REQUEST_HEADERS, '');
   assert.equal(vars.RETENTION_DATABASE_URL, '');
   assert.ok(!/GEMINI/i.test(text), 'no Gemini settings');
   assert.ok(!/REVALIDATE_HMAC_SECRET|FRONTEND_REVALIDATE_URL/.test(text), 'revalidation is disabled, not configured');

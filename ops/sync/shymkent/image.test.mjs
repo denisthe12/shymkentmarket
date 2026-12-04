@@ -44,11 +44,14 @@ test('image runs unprivileged with the pinned toolchain and baked binaries', { s
 test('image carries no secrets, VCS data, dumps, other sources or browsers', { skip }, () => {
   const r = inImage(
     'for p in ".env*" .git "*.dump*" .superpowers; do find /app -not -path "*/node_modules/*" -name "$p"; done; ' +
-    "echo ---; ls /app; echo ---; find / -xdev -name 'ms-playwright*' 2>/dev/null | head; echo ---; ls -A /data");
+    "echo ---; ls /app; echo ---; ls -A /app/pipeline; echo ---; ls -A /app/data/mapping; echo ---; find / -xdev -name 'ms-playwright*' 2>/dev/null | head; echo ---; ls -A /data");
   assert.equal(r.status, 0, r.stderr);
-  const [bad, top, browsers, data] = r.stdout.split('---\n').map((s) => s.trim());
+  const [bad, top, files, mapping, browsers, data] = r.stdout.split('---\n').map((s) => s.trim());
   assert.equal(bad, '', `unexpected files: ${bad}`);
   assert.deepEqual(top.split('\n').sort(), ['data', 'pipeline']);
+  // positive allowlist: nothing else from the working tree (tests, logs, traces, HAR files) may enter the image
+  assert.deepEqual(files.split('\n').sort(), ['node_modules', 'package.json', 'pnpm-lock.yaml', 'scripts', 'src', 'tsconfig.json']);
+  assert.deepEqual(mapping.split('\n').sort(), ['dictionary.json', 'overrides.json']);
   assert.equal(browsers, '', 'no Playwright browsers');
   assert.equal(data, '', '/data starts empty');
 });
