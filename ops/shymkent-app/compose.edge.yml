@@ -1,0 +1,13 @@
+services:
+  api:
+    environment:
+      ENABLE_PROXY_UNIX_SOCKET: "true"
+      TRUSTED_PROXY_CIDRS: ""
+      RATE_LIMIT_RPS: "20"
+      RATE_LIMIT_BURST: "40"
+    volumes:
+      - type: bind
+        source: /var/lib/shymkent-proxy/api
+        target: /run/shymkent-proxy
+        bind:
+          create_host_path: false

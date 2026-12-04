@@ -42,7 +42,22 @@ type Dependencies struct {
 
 func Router(c config.Config, logger *slog.Logger, d Dependencies) http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.SecurityHeaders, middleware.RequestID, middleware.NewIPResolver(c.TrustedProxies).Middleware, middleware.AccessLog(logger), middleware.Recover(logger), middleware.Timeout, middleware.Limits, middleware.CORS(c.CORSOrigins), middleware.NewLimiter(c.RateRPS, c.RateBurst).Middleware)
+	tcpLimit := middleware.NewLimiter(c.RateRPS, c.RateBurst).Middleware
+	limit := tcpLimit
+	if c.ProxyUnixSocket {
+		unixLimit := middleware.NewLimiter(c.RateRPS, c.RateBurst).Middleware
+		limit = func(next http.Handler) http.Handler {
+			unixHandler, tcpHandler := unixLimit(next), tcpLimit(next)
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if middleware.IsProxyConn(r.Context()) {
+					unixHandler.ServeHTTP(w, r)
+					return
+				}
+				tcpHandler.ServeHTTP(w, r)
+			})
+		}
+	}
+	r.Use(middleware.SecurityHeaders, middleware.RequestID, middleware.NewIPResolver(c.TrustedProxies).Middleware, middleware.AccessLog(logger), middleware.Recover(logger), middleware.Timeout, middleware.Limits, middleware.CORS(c.CORSOrigins), limit)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) { middleware.WriteError(w, 404) })
 	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) { middleware.WriteError(w, 405) })
 	r.Get("/health/live", func(w http.ResponseWriter, _ *http.Request) { health(w, 200, "ok") })

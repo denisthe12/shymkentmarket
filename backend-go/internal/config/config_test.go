@@ -156,3 +156,21 @@ func TestOptionalProductionVoice(t *testing.T) {
 		t.Fatal("accepted arbitrary production database profile")
 	}
 }
+
+func TestProxyUnixSocketDisallowsTCPForwarding(t *testing.T) {
+	env := environment()
+	env["ENABLE_PROXY_UNIX_SOCKET"] = "true"
+	getenv := func(key string) string { return env[key] }
+	c, err := Load(getenv)
+	if err != nil || !c.ProxyUnixSocket || c.RateRPS != 20 || c.RateBurst != 40 {
+		t.Fatalf("unexpected private proxy configuration: %v", err)
+	}
+	env["TRUSTED_PROXY_CIDRS"] = "192.0.2.1/32"
+	if _, err := Load(getenv); err == nil {
+		t.Fatal("trusted TCP forwarding accepted alongside the private Unix proxy")
+	}
+	env["ENABLE_PROXY_UNIX_SOCKET"] = "yes"
+	if _, err := Load(getenv); err == nil {
+		t.Fatal("ambiguous socket flag accepted")
+	}
+}
