@@ -1,0 +1,39 @@
+# Shymkent price sync: a one-shot run, started by hand (no schedule, no restart):
+#   docker compose -f compose.sync.yml run --rm sync
+# The image is built on a workstation and transferred; nothing is built here.
+# Required variables (no defaults on purpose):
+#   SYNC_IMAGE     image reference loaded on the host
+#   SYNC_DATA_DIR  absolute host directory for sources, bundle and run files (owned by UID 10002), mounted at /data
+# Settings and passwords: /etc/shymkent/sync/sync.env (0600, outside the repository); see sync.env.example.
+name: shymkent-sync
+services:
+  sync:
+    image: ${SYNC_IMAGE:?set SYNC_IMAGE to the loaded sync image reference}
+    user: "10002:10002"
+    read_only: true
+    init: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: "1.0"
+    env_file:
+      - /etc/shymkent/sync/sync.env
+    volumes:
+      - type: bind
+        source: ${SYNC_DATA_DIR:?set SYNC_DATA_DIR to an absolute path}
+        target: /data
+    networks:
+      - production
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+networks:
+  production:
+    name: shymkent-production
+    external: true

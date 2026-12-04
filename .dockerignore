@@ -1,0 +1,21 @@
+# Positive allowlist for the build context of ops/sync/shymkent/Dockerfile (built from the repository root):
+# only what the image needs enters it, so git-ignored local files (HAR captures, traces, logs, .env) never can.
+*
+!pipeline/package.json
+!pipeline/pnpm-lock.yaml
+!pipeline/tsconfig.json
+!pipeline/src
+!pipeline/scripts
+!data/mapping
+!backend-go/go.mod
+!backend-go/go.sum
+!backend-go/cmd
+!backend-go/internal
+# belt and braces inside the re-included directories
+**/node_modules
+**/.env
+**/.env.*
+**/*.dump
+**/*.dump.*
+**/*.har
+**/*.log
