@@ -1,0 +1,22 @@
+# Build context hygiene for ops/sync/shymkent/Dockerfile (built from the repository root).
+# Nothing secret, VCS-related, generated or test-only enters an image.
+.git
+.github
+.superpowers
+.claude
+.pnpm-store
+**/node_modules
+**/.env
+**/.env.*
+**/*.dump
+**/*.dump.*
+data/sources
+data/sync
+data/agent
+docs
+frontend
+backend
+contracts
+deploy
+scripts
+ops
