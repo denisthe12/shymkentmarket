@@ -11,6 +11,7 @@
 | [СЗПТ](production/SZPT.md) | Правила и код API. Фактическая доступность зависит от будущего каталога Шымкента. |
 | [Локальный CI](../scripts/ci/README.md), [одноразовый staging](production/STAGING_PLAN.md), [правила PR и CI Gate](production/GITHUB_BRANCH_PROTECTION.md) | Проверки без production-доступа. |
 | [PostgreSQL Шымкента на VPS (этап 1)](../ops/postgres/vps/README.md) | Runbook: контейнер, схема, проверка, зашифрованный бэкап и проба восстановления. Выполняет Owner. |
+| [Sync цен Шымкента на VPS (этап 2)](../ops/sync/shymkent/README.md) | Runbook: образ sync, ручной запуск, коды выхода, откат. Выполняет Owner. |
 
 Начните с [единого onboarding](developer-onboarding.md). Jira-задачи Frontend,
 Backend 1 и Backend 2 ведутся в собственных ветках и PR по общим правилам.

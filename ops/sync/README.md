@@ -1,5 +1,7 @@
 # Регулярный sync цен (systemd)
 
+> Для Шымкента см. [shymkent/README.md](shymkent/README.md).
+
 > **Aktau legacy/reference — NOT Shymkent operating instructions.** Роли, таймеры, магазины, VPS и команды ниже относятся к Актау. Команды с заполнителями в угловых скобках приведены как исторические шаблоны. Не запускайте этот runbook для Шымкента. Для проверок кода используйте [общий onboarding](../../docs/developer-onboarding.md#локальные-проверки).
 
 Таймер:
