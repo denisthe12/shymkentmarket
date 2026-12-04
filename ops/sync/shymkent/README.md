@@ -86,7 +86,7 @@ printf 'INGEST_DATABASE_URL=postgres://shymkent_ingest:%s@shymkent-postgres:5432
 printf 'RETENTION_DATABASE_URL=postgres://shymkent_retention:%s@shymkent-postgres:5432/shymkent\n' "$(cat /etc/shymkent/secrets/retention_password)" >> /etc/shymkent/sync/sync.env
 ```
 
-Заголовки запросов Gramad и F-Mart (`GRAMAD_REQUEST_HEADERS`, `FMART_REQUEST_HEADERS`, JSON-объект в одну строку) без них скраперы этих сетей не стартуют; значения берутся у разработчика и вносятся в файл вручную (редактор на сервере, не через историю команд и не в чат). Не выводите файл на экран. `REVALIDATE_DISABLED=1` оставляет кэш фронтенда без уведомления: production `ingest -apply` без этого значения
+Заголовки запросов Gramad и F-Mart (`GRAMAD_REQUEST_HEADERS`, `FMART_REQUEST_HEADERS`, JSON-объект в одну строку) без них скраперы этих сетей не стартуют; значения берутся у разработчика (локальный `pipeline/.env`). Вставка длинной строки в терминал по SSH может обрезать значение (на первом запуске пришло 78 символов из 147): передавайте их временным файлом `KEY=value` по `scp` и подставьте `awk` по ключу (`tr -d '\r'` для CRLF), затем удалите файл на обоих концах; проверьте только длины (`awk` по `sync.env`) и разбор JSON командой `node -e` внутри контейнера (число заголовков), не выводя значений. Не выводите файл на экран. `REVALIDATE_DISABLED=1` оставляет кэш фронтенда без уведомления: production `ingest -apply` без этого значения
 и без `REVALIDATE_*` отказывает. Настройка сброса кэша — отдельная задача.
 
 ## 4. Бэкап до запуска
