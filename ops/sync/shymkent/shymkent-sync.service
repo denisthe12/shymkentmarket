@@ -1,0 +1,36 @@
+# Shymkent price sync: one scheduled run (see shymkent-sync.timer). Installed by hand on the VPS:
+#   /etc/systemd/system/shymkent-sync.service
+# The unit never starts at boot and is never enabled on its own: only the timer is enabled, and only
+# with the explicit approval of the Owner. A manual run: systemctl start shymkent-sync.service
+#
+# Needs /etc/shymkent/sync/image.env with one non-secret line naming the loaded image:
+#   SYNC_IMAGE=shymkent-sync:<tag>
+# A new image is a one-line edit of that file; the unit itself does not change.
+#
+# Exit status of the run is visible in "systemctl status shymkent-sync.service" (Main PID ... status=N):
+#   0 published, 1 nothing published (previous prices stay), 3 published with a stale store,
+#   4 published but old snapshot cleanup failed. Any non-zero status leaves the unit "failed" on purpose:
+#   3 and 4 are not hidden behind SuccessExitStatus.
+[Unit]
+Description=Shymkent Market price sync (one run)
+Documentation=https://github.com/denisthe12/shymkentmarket/blob/main/ops/sync/shymkent/README.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+# No Condition*= lines on purpose: a missing file must fail the run visibly, not skip it silently.
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/shymkent/release/sync
+EnvironmentFile=/etc/shymkent/sync/image.env
+Environment=SYNC_DATA_DIR=/var/lib/shymkent/sync
+# A fixed container name: a second run cannot start while one is alive, and a stuck run can be removed by name.
+ExecStartPre=-/usr/bin/docker rm -f shymkent-sync-run
+ExecStart=/usr/bin/docker compose -f compose.sync.yml run --rm --name shymkent-sync-run sync
+ExecStopPost=-/usr/bin/docker rm -f shymkent-sync-run
+# A normal run takes about two minutes; 20 minutes is the ceiling for a slow source.
+TimeoutStartSec=20min
+# Low priority for the docker client only; the container itself is bounded by compose (1 CPU, 1 GiB).
+Nice=10
+IOSchedulingClass=idle
+CPUSchedulingPolicy=batch
