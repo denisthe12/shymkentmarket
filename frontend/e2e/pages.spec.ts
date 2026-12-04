@@ -93,6 +93,7 @@ test('search from the header and sort keep the query', async ({ page, isMobile }
   const errors = collectErrors(page)
   // Статичная страница видна до гидрации — ждём, пока поле начнёт работать
   await page.goto('/kk/catalog', { waitUntil: 'networkidle' })
+  await expect(page.getByText(/Arbuz бағалары Алматыға/)).toHaveCount(0)
   await page.getByTestId('search-input').fill('сахар')
   await expect(page).toHaveURL(/\/kk\/search\?q=/)
   await expect(page.getByTestId('product-card')).toHaveCount(4)
@@ -118,6 +119,7 @@ test('dashboard draws the store map in the browser', async ({ page }) => {
   const errors = collectErrors(page)
   await stubMapTiles(page)
   await page.goto('/ru/dashboard')
+  await expect(page.getByText(/Цены Arbuz относятся к Алматы/)).toHaveCount(0)
   await expect(page.getByTestId('store-map')).toBeVisible()
   await expect(page.locator('.leaflet-tile-loaded').first()).toBeVisible()
   await expect(page.locator('path.store-marker')).toHaveCount(8)

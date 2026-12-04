@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createRequire } from 'node:module'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { catalogApi } from '../api/catalogApi'
 import { ApiError } from '../api/types'
@@ -83,6 +84,20 @@ describe('sitemap', () => {
     expect(catalog).toBeDefined()
     expect(catalog?.lastModified).toBeUndefined()
     expect(entries.some(entry => entry.url.includes('/products/'))).toBe(false)
+  })
+
+  it('escapes image URL query separators for the sitemap XML serializer', async () => {
+    const base = await catalogApi.getProduct(mockProducts[0].id)
+    const imageUrl = 'https://arbuz.kz/image/s3/example.jpg?w=%w&h=%h&_c=100'
+    vi.spyOn(catalogApi, 'getProducts').mockResolvedValue([{ ...base, imageUrl }])
+    const productPages = (await sitemap()).filter(entry => entry.url.endsWith('/products/' + base.id))
+    expect(productPages).toHaveLength(2)
+    const { resolveRouteData } = createRequire(import.meta.url)('next/dist/build/webpack/loaders/metadata/resolve-route-data') as {
+      resolveRouteData(entries: typeof productPages, type: 'sitemap'): string
+    }
+    const xml = resolveRouteData(productPages, 'sitemap')
+    expect(xml.match(/<image:loc>https:\/\/arbuz\.kz\/image\/s3\/example\.jpg\?w=%w&amp;h=%h&amp;_c=100<\/image:loc>/g)).toHaveLength(2)
+    expect(xml).not.toContain(imageUrl)
   })
 
   it('lists static pages, every category and every product in both languages', async () => {
