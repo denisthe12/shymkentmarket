@@ -62,6 +62,11 @@ function blogEntries(): MetadataRoute.Sitemap {
   return [...pages, ...posts, ...authors]
 }
 
+function escapeImageLocation(url: string): string {
+  // Next's sitemap serializer inserts these values directly into XML text.
+  return url.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
 // Поиск не включён — он noindex
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   await connection()
@@ -90,7 +95,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         lastModified: product.snapshotAt,
         changeFrequency: 'daily',
         priority: 0.7,
-        ...(product.imageUrl && { images: [product.imageUrl] }),
+        ...(product.imageUrl && { images: [escapeImageLocation(product.imageUrl)] }),
       }),
     ),
   ]
