@@ -9,7 +9,9 @@
 #   SCRAPE_TIMEOUT_SEC — лимит времени на один скрапер в секундах (по умолчанию 720); зависший скрапер
 #     убивается и считается упавшим, чтобы медленная сеть не блокировала публикацию остальных;
 #   RETENTION_DATABASE_URL — строка подключения роли aktau_retention_writer; пусто или не задано — очистка старых snapshot пропускается;
-#   RETENTION_KEEP_SNAPSHOTS — сколько последних опубликованных snapshot хранить (по умолчанию 14);
+#   INGEST_BIN, PRUNE_BIN — абсолютные пути к готовым бинарникам cmd/ingest и cmd/prune (образ sync); заданный
+#     вызывается вместо go run с теми же аргументами; каталог backend-go и GOTOOLCHAIN нужны, только если go run остался;
+#   RETENTION_KEEP_SNAPSHOTS— сколько последних опубликованных snapshot хранить (по умолчанию 14);
 #   RETENTION_PRODUCTION_APPLY_CONFIRM=1 — подтверждение удаления в production (читает cmd/prune).
 # Упавший скрапер не перезаписывает свой source-файл, поэтому sync берёт прошлый удачный (если он не старше лимита).
 # Коды выхода:
@@ -149,10 +151,17 @@ set -e
 trap 'echo "[sync] publish step failed" >&2; exit 1' ERR
 
 pnpm sync
-cd "$REPO_ROOT/backend-go"
-export GOTOOLCHAIN=local
-go run ./cmd/ingest -bundle "$BUNDLE"
-go run ./cmd/ingest -bundle "$BUNDLE" -apply
+# INGEST_BIN/PRUNE_BIN: готовые бинарники (образ sync) вместо go run; каталог backend-go нужен только go run
+ingest_cmd=(go run ./cmd/ingest)
+prune_cmd=(go run ./cmd/prune)
+[ -z "${INGEST_BIN:-}" ] || ingest_cmd=("$INGEST_BIN")
+[ -z "${PRUNE_BIN:-}" ] || prune_cmd=("$PRUNE_BIN")
+if [ -z "${INGEST_BIN:-}" ] || [ -z "${PRUNE_BIN:-}" ]; then
+  cd "$REPO_ROOT/backend-go"
+  export GOTOOLCHAIN=local
+fi
+"${ingest_cmd[@]}" -bundle "$BUNDLE"
+"${ingest_cmd[@]}" -bundle "$BUNDLE" -apply
 published=true
 
 trap - ERR
@@ -161,7 +170,7 @@ set +e
 # Очистка старых snapshot после публикации: её ошибка не отменяет уже опубликованный snapshot
 prune_failed=0
 if [ -n "${RETENTION_DATABASE_URL:-}" ]; then
-  if ! go run ./cmd/prune -keep "${RETENTION_KEEP_SNAPSHOTS:-14}" -apply; then
+  if ! "${prune_cmd[@]}" -keep "${RETENTION_KEEP_SNAPSHOTS:-14}" -apply; then
     echo "[sync] retention failed" >&2
     prune_failed=1
     retention_state='"failed"'

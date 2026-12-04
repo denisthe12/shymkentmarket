@@ -56,7 +56,11 @@ func run() (resultErr error) {
 		return errors.New("production ingestion apply not confirmed")
 	}
 	var notifier *revalidation.Client
-	if *apply {
+	// Explicit opt-out for a deployment without a frontend to notify; only the exact value "1" counts.
+	revalidationDisabled := *apply && os.Getenv("REVALIDATE_DISABLED") == "1"
+	if revalidationDisabled {
+		logger.Info("revalidation disabled by REVALIDATE_DISABLED=1")
+	} else if *apply {
 		var err error
 		notifier, err = revalidation.New(os.Getenv("FRONTEND_REVALIDATE_URL"), os.Getenv("REVALIDATE_HMAC_SECRET"), appEnv)
 		if err != nil {
@@ -125,7 +129,13 @@ func run() (resultErr error) {
 		}
 		defer staged.Close()
 		phase = "publication"
-		outcome, publishErr := revalidation.PublishThenNotify(ctx, true, staged.Publish, notifier.Notify)
+		var outcome string
+		var publishErr error
+		if notifier == nil {
+			outcome, publishErr = "disabled", staged.Publish(ctx)
+		} else {
+			outcome, publishErr = revalidation.PublishThenNotify(ctx, true, staged.Publish, notifier.Notify)
+		}
 		if publishErr != nil {
 			return publishErr
 		}
