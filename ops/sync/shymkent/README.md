@@ -1,7 +1,7 @@
-# Sync цен Шымкента на VPS (Docker) — этап 2
+# Sync цен Шымкента на VPS (Docker) — этапы 2 и 3
 
 Образ с парсерами, `pnpm sync` и Go-утилитами `ingest`/`prune`, compose-профиль и порядок **ручного**
-запуска обновления цен в контуре Шымкента. Расписание не входит (этап 3).
+запуска обновления цен в контуре Шымкента. Расписание (systemd, этап 3) описано в разделе 8; без «да» Owner таймер не включается.
 Дизайн: `docs/superpowers/specs/2026-12-03-vps-database-design.md`. Зона Backend 2.
 
 > Все шаги на сервере выполняет **Owner** вручную. Ассистент готовит команды и разбирает вывод,
@@ -16,7 +16,8 @@
 | `Dockerfile`, корневой `.dockerignore` | рабочая станция | Двухстадийный образ: Go-стадия собирает `ingest` и `prune`, рантайм Node 24 + pnpm 10.32.1 по lockfile. Без браузеров Playwright, без секретов. Пользователь `10002:10002`. |
 | `compose.sync.yml` | VPS | Проект `shymkent-sync`, сервис `sync`, внешняя сеть `shymkent-production`. Без портов и без `restart`, корень read-only, `cap_drop: ALL`, 1 ГиБ и 1 CPU. |
 | `sync.env.example` | VPS | Образец `/etc/shymkent/sync/sync.env`. |
-| `*.test.mjs` | рабочая станция | `image` (содержимое и права образа), `compose`, `e2e` (одноразовая БД: sources → `pnpm sync` → `ingest` → снимок). |
+| `shymkent-sync.service`, `shymkent-sync.timer` | VPS | Юниты systemd этапа 3: один запуск sync и расписание 06:00 и 15:00 по Шымкенту (01:00 и 10:00 UTC). Раздел 8. |
+| `*.test.mjs` | рабочая станция | `image` (содержимое и права образа), `compose`, `schedule` (юниты и таймер), `e2e` (одноразовая БД: sources → `pnpm sync` → `ingest` → снимок). |
 
 Запуск ничего не пишет вне тома `/data` (`sources/`, `sync/`, `runs/`) и `/tmp`. Словарь `data/mapping` запечён в образ:
 изменение словаря = новый образ.
@@ -42,7 +43,7 @@ sha256sum shymkent-sync.tar.gz
 scp shymkent-sync.tar.gz <пользователь>@<сервер>:/tmp/
 
 # compose и образец окружения: на сервере репозитория нет, едут отдельным архивом
-tar czf shymkent-sync-ops.tar.gz -C ops/sync/shymkent compose.sync.yml sync.env.example
+tar czf shymkent-sync-ops.tar.gz -C ops/sync/shymkent compose.sync.yml sync.env.example shymkent-sync.service shymkent-sync.timer
 sha256sum shymkent-sync-ops.tar.gz
 scp shymkent-sync-ops.tar.gz <пользователь>@<сервер>:/tmp/
 ```
@@ -156,6 +157,57 @@ echo "exit=$?"
 
 `ops/postgres/vps/verify.sh`; повторный `backup.sh` (бэкап после загрузки); проверка сайта разработчиком (ответ `/api/szpt` не пуст).
 
+## 8. Расписание (этап 3, включается только по «да» Owner)
+
+Два запуска в сутки: 06:00 и 15:00 по Шымкенту (UTC+5), то есть 01:00 и 10:00 UTC. Зона записана в самом выражении
+(`OnCalendar=*-*-* 01:00:00 UTC`), поэтому расписание не зависит от часового пояса хоста. `Persistent=false`: пропущенный
+из-за простоя запуск не догоняется, прогон начинают только таймер или вы вручную.
+
+**Условие каждого запуска: свежий `arbuz.json` (не старше 36 ч).** Расписание не собирает Arbuz (сбор ручной, шаг 5), а `ingest`
+требует прогон всех четырёх сетей. Решение Owner: файл доставляется вручную перед окном. При двух запусках в сутки файл
+нужно обновлять не реже чем раз в 36 часов, иначе запуск завершится кодом 1 до публикации, и на сайте останутся прежние цены.
+`SYNC_STORES` остаётся в `sync.env` (четыре сети), в юнит он не вынесен.
+
+Установка (root-оболочка на сервере; юниты едут во втором архиве шага 1 вместе с compose, распаковываются в `/var/lib/shymkent/release/sync`):
+
+```bash
+install -m 644 /var/lib/shymkent/release/sync/shymkent-sync.service /etc/systemd/system/shymkent-sync.service
+install -m 644 /var/lib/shymkent/release/sync/shymkent-sync.timer /etc/systemd/system/shymkent-sync.timer
+printf 'SYNC_IMAGE=%s
+' 'shymkent-sync:<загруженный тег>' > /etc/shymkent/sync/image.env
+chmod 600 /etc/shymkent/sync/image.env
+systemctl daemon-reload
+systemd-analyze verify /etc/systemd/system/shymkent-sync.service /etc/systemd/system/shymkent-sync.timer
+```
+
+Тег образа лежит в `image.env` (не секрет): новый образ = правка одной строки, юнит не меняется. Установка юнитов ничего не запускает.
+Пробный запуск вручную (скрап и запись в БД, только по «да» Owner): `systemctl start shymkent-sync.service`; он ждёт конца запуска.
+
+Включение расписания (только по «да» Owner, после бэкапа и свежего `arbuz.json`):
+
+```bash
+systemctl enable --now shymkent-sync.timer
+systemctl list-timers shymkent-sync.timer
+```
+
+Состояние и код выхода:
+
+```bash
+systemctl status shymkent-sync.service --no-pager
+systemctl show shymkent-sync.service -p Result -p ExecMainStatus -p ExecMainExitTimestamp
+journalctl -u shymkent-sync.service -n 40 --no-pager
+```
+
+`ExecMainStatus` — код из таблицы шага 6 (0, 1, 3, 4). Любой ненулевой код оставляет юнит в состоянии `failed`
+(`systemctl --failed`): коды 3 и 4 означают «опубликовано, но есть замечание» и намеренно не маскируются под успех.
+`TimeoutStartSec=20min`; запуск обычно занимает около двух минут. Пока запуск идёт, второй не стартует (фиксированное имя
+контейнера `shymkent-sync-run`). `Nice`/`IOSchedulingClass=idle` относятся к клиенту docker; сам контейнер ограничен compose
+(1 CPU, 1 ГиБ).
+
+Выключение и откат расписания: `systemctl disable --now shymkent-sync.timer`; убрать юниты: удалить два файла из
+`/etc/systemd/system/` и `image.env`, затем `systemctl daemon-reload`. Данные, БД и образ не затрагиваются.
+Расписание бэкапа и внешней копии — отдельная задача после этапа 3.
+
 ## Откат
 
 Sync ничего не меняет вне тома и БД. Остановить прогон: `docker stop <контейнер>` (запись на этапе публикации транзакционна, неполный
@@ -164,5 +216,5 @@ Sync ничего не меняет вне тома и БД. Остановит�
 
 ## Чего не делать
 
-Не включать расписание (этап 3), не менять nginx и приложение, не запускать скрап без «да» Owner, не добавлять
+Не включать таймер без «да» Owner, не менять nginx и приложение, не запускать скрап без «да» Owner, не добавлять
 `GEMINI_API_KEY*`, не выводить `sync.env`, не собирать образ на VPS, не копировать данные и секреты других городов.
