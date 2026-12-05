@@ -3,7 +3,7 @@ import { expect, test, type Page, type Route } from '@playwright/test'
 // All apparent canonical-origin traffic is fulfilled from our loopback server.
 // Analytics libraries and collectors are synthetic/intercepted, NEVER contacted.
 test.skip(process.env.NEXT_PUBLIC_GA_ID !== 'G-TEST123456' || process.env.NEXT_PUBLIC_YANDEX_METRIKA_ID !== '12345678'
-  || process.env.NEXT_PUBLIC_SITE_URL !== 'https://aktau.market', 'requires explicit dummy-ID local build')
+  || process.env.NEXT_PUBLIC_SITE_URL !== 'https://shymkent.market', 'requires explicit dummy-ID local build')
 const pending = new WeakMap<Page, Set<Promise<void>>>()
 async function routeAll(page: Page, handle: (route: Route) => Promise<void>) {
   const jobs = new Set<Promise<void>>()
@@ -30,7 +30,7 @@ async function intercept(page: Page, blocked = false) {
   page.on('pageerror', () => errors.push('page_error'))
   await routeAll(page, async route => {
     const url = new URL(route.request().url())
-    if (url.origin === 'https://aktau.market') {
+    if (url.origin === 'https://shymkent.market') {
       try {
         const response = await route.fetch({ url: `http://127.0.0.1:3100${url.pathname}${url.search}`, maxRedirects: 0 })
         return await route.fulfill({ status: response.status(), headers: response.headers(), body: await response.body() })
@@ -69,35 +69,69 @@ async function wakeAnalytics(page: Page, loads: string[]) {
   }).toBeGreaterThan(0)
 }
 
-test('real Next navigation: initial, RU/KK, Back/Forward, private query, loaders once', async ({ page }) => {
+test('real Next navigation records one sanitized view per destination and visit', async ({ page }) => {
   const result = await intercept(page)
-  await page.goto('https://aktau.market/ru/catalog?q=private#private')
+  const providerViews = (provider: string) => result.collected.filter(v => {
+    const args = v.payload as unknown[]
+    return v.provider === provider && (provider === 'ga' ? args[1] === 'page_view' : args[1] === 'hit')
+  }).map(v => v.payload as [string | number, string, string | { page_location: string, send_to: string }])
+  const verify = async (paths: string[]) => {
+    await expect.poll(() => providerViews('ga').length).toBe(paths.length)
+    await expect.poll(() => providerViews('ym').length).toBe(paths.length)
+    const urls = paths.map(path => 'https://shymkent.market' + path)
+    expect(providerViews('ga').map(([, , fields]) => fields)).toEqual(urls.map(page_location =>
+      expect.objectContaining({ page_location, send_to: 'G-TEST123456' })))
+    expect(providerViews('ym').map(([id, , url]) => [id, url])).toEqual(urls.map(url => [12345678, url]))
+  }
+
+  await page.goto('https://shymkent.market/ru/catalog?q=private#private')
   await wakeAnalytics(page, result.loads)
-  await expect.poll(() => result.collected.length).toBe(2)
-  await page.locator('a[href="/ru/dashboard"]:visible').first().click()
-  await expect.poll(() => result.collected.length).toBe(4)
-  await page.locator('a[href="/kk/dashboard"]').first().click()
-  await expect.poll(() => result.collected.length).toBe(6)
+  const paths = ['/ru/catalog']
+  await verify(paths)
+
+  await page.locator('a[href^="/kk/catalog"]:visible').first().click()
+  await page.waitForURL(url => url.pathname === '/kk/catalog')
+  paths.push('/kk/catalog')
+  await verify(paths)
+
+  const link = page.getByTestId('product-card').first().getByRole('link').first()
+  const productPath = new URL((await link.getAttribute('href'))!, 'https://shymkent.market').pathname
+  expect(productPath).toMatch(/^\/kk\/products\//)
+  await link.click()
+  await page.waitForURL(url => url.pathname === productPath)
+  paths.push(productPath)
+  await verify(paths)
+
   await page.goBack()
-  await expect.poll(() => result.collected.length).toBe(8)
+  paths.push('/kk/catalog')
+  await verify(paths)
   await page.goForward()
-  await expect.poll(() => result.collected.length).toBe(10)
-  // Next supports native history integration without adding a pathname view.
+  paths.push(productPath)
+  await verify(paths)
   await page.evaluate(() => history.replaceState(null, '', '?q=private#private'))
   await expect(page).toHaveURL(/\?q=private#private$/)
-  expect(result.collected.filter(v => v.provider === 'ga')).toHaveLength(5)
-  expect(result.collected.filter(v => v.provider === 'ym')).toHaveLength(5)
-  expect(JSON.stringify(result.collected)).not.toContain('private')
+  await page.evaluate(() => window.dispatchEvent(new Event('pointerdown')))
+  await verify(paths)
   expect(result.loads.sort()).toEqual(['ga', 'ym'])
+
+  await page.reload()
+  await expect.poll(async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('pointerdown')))
+    return result.loads.length
+  }).toBe(4)
+  paths.push(productPath)
+  await verify(paths)
+  expect(result.loads.sort()).toEqual(['ga', 'ga', 'ym', 'ym'])
+  expect(JSON.stringify(result.collected)).not.toContain('private')
   expect(result.csp).toEqual([])
   expect(result.errors).toEqual([])
 })
 
 test('blocking both third-party scripts does not break application navigation', async ({ page }) => {
   const result = await intercept(page, true)
-  await page.goto('https://aktau.market/ru/catalog')
+  await page.goto('https://shymkent.market/ru/catalog')
   await page.locator('a[href="/ru/dashboard"]:visible').first().click()
-  await expect(page).toHaveURL('https://aktau.market/ru/dashboard')
+  await expect(page).toHaveURL('https://shymkent.market/ru/dashboard')
   await expect(page.locator('main')).toBeVisible()
   expect(result.collected).toEqual([])
   expect(result.errors).toEqual([])
@@ -107,7 +141,7 @@ test('pilot UI events, settled search and entry-only attribution without real hi
   const result = await intercept(page)
   const events = (name: string, provider = 'ga') => result.collected.filter(v => v.provider === provider &&
     (v.payload as unknown[])[provider === 'ga' ? 1 : 2] === name)
-  await page.goto('https://aktau.market/ru/collections/milk?utm_source=telegram&utm_medium=social&utm_campaign=pilot&q=private')
+  await page.goto('https://shymkent.market/ru/collections/milk?utm_source=telegram&utm_medium=social&utm_campaign=pilot&q=private')
   await wakeAnalytics(page, result.loads)
   await expect.poll(() => events('category_view').length).toBe(1)
   await expect.poll(() => events('category_view', 'ym').length).toBe(1)

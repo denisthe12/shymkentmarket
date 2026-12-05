@@ -1,4 +1,4 @@
-// @vitest-environment-options {"url":"https://aktau.market/ru/catalog"}
+// @vitest-environment-options {"url":"https://shymkent.market/ru/catalog"}
 import { act, render } from '@testing-library/react'
 import Script from 'next/script'
 import { StrictMode } from 'react'
@@ -18,7 +18,7 @@ const interact = () => act(() => { window.dispatchEvent(new Event('pointerdown')
 
 describe('analytics initial/SPA pageviews without network', () => {
   beforeEach(() => {
-    vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://aktau.market')
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'https://shymkent.market')
     vi.stubEnv('NEXT_PUBLIC_GA_ID', 'G-TEST123456')
     vi.stubEnv('NEXT_PUBLIC_YANDEX_METRIKA_ID', '12345678')
     delete window.dataLayer; delete window.gtag; delete window.ym; delete window.__aktauPageviews
@@ -46,8 +46,8 @@ describe('analytics initial/SPA pageviews without network', () => {
     expect(ga().find(args => args[0] === 'config')?.[2]).toMatchObject({ send_page_view: false, allow_google_signals: false, allow_ad_personalization_signals: false })
     expect(ym().filter(args => args[1] === 'init')).toHaveLength(1)
     expect(ym()[0][2]).toEqual({ defer: true, webvisor: false, clickmap: false, trackLinks: false, trackHash: false, accurateTrackBounce: false, ecommerce: false, sendTitle: false })
-    expect(views()[0][2]).toMatchObject({ page_location: 'https://aktau.market/ru/catalog', page_path: '/ru/catalog', page_title: 'Shymkent Market', page_referrer: '' })
-    expect(hits()[0].slice(2)).toEqual(['https://aktau.market/ru/catalog', { referer: '', title: 'Shymkent Market' }])
+    expect(views()[0][2]).toMatchObject({ page_location: 'https://shymkent.market/ru/catalog', page_path: '/ru/catalog', page_title: 'Shymkent Market', page_referrer: '' })
+    expect(hits()[0].slice(2)).toEqual(['https://shymkent.market/ru/catalog', { referer: '', title: 'Shymkent Market' }])
     expect(loaders().every(p => p.strategy === 'afterInteractive')).toBe(true)
     expect(new Set(loaders().map(p => p.src))).toEqual(new Set(['https://www.googletagmanager.com/gtag/js?id=G-TEST123456', 'https://mc.yandex.ru/metrika/tag.js']))
     expect(JSON.stringify([...ga(), ...ym()])).not.toContain('private')
@@ -65,6 +65,22 @@ describe('analytics initial/SPA pageviews without network', () => {
     expect(ym().filter(args => args[1] === 'init')).toHaveLength(1)
     expect(JSON.stringify([...ga(), ...ym()])).not.toContain('private')
   })
+  it('tracks catalog, language switch and product with one initialization and explicit destinations', () => {
+    render(<StrictMode><Analytics /></StrictMode>)
+    act(() => navigation.setUrl('/kk/catalog?q=private#private'))
+    act(() => navigation.setUrl('/kk/products/example?sessionId=private'))
+    const paths = ['/ru/catalog', '/kk/catalog', '/kk/products/example']
+    const urls = paths.map(path => 'https://shymkent.market' + path)
+    expect(views()).toEqual(urls.map((url, i) => ['event', 'page_view', expect.objectContaining({
+      send_to: 'G-TEST123456', page_location: url, page_path: paths[i], page_referrer: urls[i - 1] ?? '',
+    })]))
+    expect(hits()).toEqual(urls.map((url, i) => [
+      12345678, 'hit', url, { referer: urls[i - 1] ?? '', title: 'Shymkent Market' },
+    ]))
+    expect(ga().filter(args => args[0] === 'config')).toHaveLength(1)
+    expect(ym().filter(args => args[1] === 'init')).toHaveLength(1)
+  })
+
   for (const [gaId, ymId, gaCount, ymCount] of [
     ['', '', 0, 0], ['G-TEST123456', '', 1, 0], ['', '12345678', 0, 1],
     ['<script>', 'invalid', 0, 0], ['G-TEST123456', 'invalid', 1, 0], ['invalid', '12345678', 0, 1],
