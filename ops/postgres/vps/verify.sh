@@ -22,7 +22,7 @@ check() { # name, SQL whose last output line is t or f
 }
 
 check stores-codes "SELECT coalesce((SELECT string_agg(code, ',' ORDER BY code) FROM stores), '') = 'ARBUZ,FMART,GRAMAD,MAGNUM'"
-check store-locations-empty "SELECT (SELECT count(*) FROM store_locations) = 0"
+check store-locations-count "SELECT (SELECT count(*) FROM store_locations) = 47"
 
 migration_dirs="$(find "$REPO_ROOT/backend/prisma/migrations" -mindepth 2 -maxdepth 2 -name migration.sql | wc -l | tr -d ' ')"
 check migrations-applied "SELECT count(*) = $migration_dirs AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL) FROM _prisma_migrations"

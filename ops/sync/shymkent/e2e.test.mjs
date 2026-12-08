@@ -74,7 +74,7 @@ test('sync image publishes synthetic sources to a disposable database and refuse
       assert.equal(count('snapshots', "status = 'published'"), 1);
       assert.equal(count('source_runs'), 4);
       assert.ok(count('offers') > 0, 'offers published');
-      assert.equal(count('store_locations'), 0);
+      assert.equal(count('store_locations'), 47);
       const offers = count('offers');
 
       // (b) a store shrinking past the threshold is refused by the dry run (the apply step is never reached): non-zero exit, no new published snapshot, offers unchanged

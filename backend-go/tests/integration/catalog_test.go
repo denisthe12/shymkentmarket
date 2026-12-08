@@ -353,7 +353,8 @@ INSERT INTO offers (id,"canonicalProductId","rawProductId","storeId",price,"inSt
 			if err != nil {
 				t.Fatal("dashboard failed")
 			}
-			if len(d.Baskets) != 4 || d.Summary.Stores != 4 || len(d.Locations) != 2 {
+			// 2 fixture points + 25 Magnum points from the 20261208120000 migration; GRAMAD/FMART stay hidden (no offers).
+			if len(d.Baskets) != 4 || d.Summary.Stores != 4 || len(d.Locations) != 27 {
 				t.Fatalf("magnum must appear once the snapshot has its offers: %d baskets, %d stores, %d locations", len(d.Baskets), d.Summary.Stores, len(d.Locations))
 			}
 			out := []string{}
