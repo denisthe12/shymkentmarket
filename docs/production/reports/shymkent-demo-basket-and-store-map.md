@@ -8,7 +8,7 @@
 
 | Путь | Что |
 | --- | --- |
-| `backend-go/internal/postgres/dashboard.go` | Слоты 4–5: `basket-kefir` «Кефир 1 л» (`dairy`, `volumeMl` 1000, `^кефир`), `basket-butter` «Масло сливочное 180 г» (`dairy`, `weightGrams` 180, `^масло сливочное`). Форма ответа та же. |
+| `backend-go/internal/postgres/dashboard.go` | Слоты 4–5: `basket-kefir` «Кефир 1 л» (`dairy`, `volumeMl` 1000, `^кефир([^а-яё]|$)`), `basket-butter` «Масло сливочное 180 г» (`dairy`, `weightGrams` 180, `^масло сливочное`). Форма ответа та же. |
 | `backend-go/internal/postgres/dashboard_integration_test.go`, `backend-go/tests/integration/catalog_test.go`, `backend-go/tests/integration/category_visibility_parity_test.go` | Новые слаги и подписи; фикстура корзины: кефир 1 л и масло 180 г находятся, кефир 500 мл и спред — нет. Подтест MAGNUM ждёт 27 точек (2 фикстурные + 25 Magnum). |
 | `backend-go/tests/integration/testdata/reference/TestHTTPParity.json`, `TestLocalCategoryVisibilityParity.json` | Только слаги/подписи слотов 4–5. |
 | `docs/production/API_V1_CONTRACT.md` | Список слотов, пометка «slots 4–5 replaced 2026-12-08 for Shymkent». |
@@ -20,6 +20,8 @@
 ## Решения
 
 - **Корзина.** Слоты 1–3 без изменений. Кефир и масло есть во всех 4 сетях (проверено по живому каталогу при дизайне).
+  Шаблон кефира уже, чем в спеке (`^кефир`): после «кефир» не может идти буква, иначе самым дешёвым выбирался бы
+  «Кефирный продукт/напиток» (находка финального ревью; фикстура `bk-kefirny` это проверяет).
 - **Источники точек.** Magnum и F-Mart — списки магазинов на сайтах сетей с их координатами. Gramad — адреса с gramad.kz
   и, текстом, из 2ГИС; координаты © участники OpenStreetMap, ODbL: 9 через Nominatim с совпадением до здания, 9 поставлены
   вручную на карте OSM. Координат из Яндекса и 2ГИС нет. Arbuz — онлайн-доставка, точек нет.
@@ -69,6 +71,10 @@ pipeline 28s, frontend 72s, guard 1s, security 8s, ops 13s, postgres 29s, stagin
    `/api/dashboard` сразу, перезапуск API не нужен.
 2. После миграции `ops/postgres/vps/verify.sh` ждёт ровно 47 точек (`store-locations-count`); до миграции эта проверка будет FAIL.
 3. Корзина меняется с новым образом Go API — отдельный релиз по runbook. Части независимы.
+4. **Решение Owner до миграции: голос.** Пока `store_locations` пустая, голосовой ответ не называет ближайшую точку.
+   После миграции он будет говорить «Ближайшая точка — <адрес>, примерно N метров», хотя цена Magnum/Gramad/F-Mart
+   снята с одной точки (даркстор/Glovo/одна витрина), а расстояние не ограничено. Voice parity не изменилась: её
+   фикстуры используют STORE_A/B, реальных точек она не видит. Код voice (зона Backend 1) в этой задаче не менялся.
 
 ## Для Frontend (отдельная задача)
 

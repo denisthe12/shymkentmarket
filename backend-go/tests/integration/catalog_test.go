@@ -376,7 +376,7 @@ INSERT INTO offers (id,"canonicalProductId","rawProductId","storeId",price,"inSt
 	})
 	t.Run("demo basket slot filters", func(t *testing.T) {
 		// Extra rows are committed (the read-only pool is another session) and removed again below.
-		ids := `'bk-bad','bk-pasta','bk-oats','bk-rice','bk-noodle','bk-kefir','bk-kefir500','bk-butter','bk-spread','bk-nemoloko'`
+		ids := `'bk-bad','bk-pasta','bk-oats','bk-rice','bk-noodle','bk-kefir','bk-kefir500','bk-kefirny','bk-butter','bk-spread','bk-nemoloko'`
 		t.Cleanup(func() {
 			_, err := admin.Exec(context.Background(), `DELETE FROM offers WHERE "canonicalProductId" IN (`+ids+`); DELETE FROM canonical_products WHERE id IN (`+ids+`); DELETE FROM categories WHERE id IN ('groats','dairy')`)
 			if err != nil {
@@ -393,6 +393,7 @@ INSERT INTO canonical_products (id,name,brand,"categoryId",attributes) VALUES
 ('bk-noodle','Рисовая лапша 800 г','A','groats','{"weightGrams":800}'),
 ('bk-kefir','Кефир Fixture 2,5% 1 л','A','dairy','{"volumeMl":1000}'),
 ('bk-kefir500','Кефир Fixture 500 мл','A','dairy','{"volumeMl":500}'),
+('bk-kefirny','Кефирный продукт Fixture 1 л','A','dairy','{"volumeMl":1000}'),
 ('bk-butter','Масло сливочное Fixture 72,5% 180 г','A','dairy','{"weightGrams":180}'),
 ('bk-spread','Спред растительно-сливочный 180 г','A','dairy','{"weightGrams":180}');
 INSERT INTO offers (id,"canonicalProductId","rawProductId","storeId",price,"inStock","snapshotAt","snapshotId")

@@ -35,7 +35,7 @@ const dashboardSQL = `WITH current_snapshot AS (
  VALUES (1,'basket-milk','Молоко 1 л','milk','volumeMl',1000,1000,'^молоко '),
  (2,'basket-pasta','Макароны 400 г','groats','weightGrams',400,400,'^(макароны|спагетти)'),
  (3,'basket-rice','Рис 800 г','groats','weightGrams',800,800,'^рис '),
- (4,'basket-kefir','Кефир 1 л','dairy','volumeMl',1000,1000,'^кефир'),
+ (4,'basket-kefir','Кефир 1 л','dairy','volumeMl',1000,1000,'^кефир([^а-яё]|$)'),
  (5,'basket-butter','Масло сливочное 180 г','dairy','weightGrams',180,180,'^масло сливочное')
 ), candidates AS (
  SELECT u."storeId",slots.ord,u.id,u.name,u.price,
