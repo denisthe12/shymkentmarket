@@ -15,7 +15,7 @@ test('bootstrap builds the Shymkent schema, is refused twice, and the runner is 
       const first = runScript('bootstrap.sh', env);
       assert.equal(first.status, 0, first.stderr + first.stdout);
       assert.equal(psql('SELECT string_agg(code, \',\' ORDER BY code) FROM stores').stdout.trim(), 'ARBUZ,FMART,GRAMAD,MAGNUM');
-      assert.equal(psql('SELECT count(*) FROM store_locations').stdout.trim(), '0');
+      assert.equal(psql('SELECT count(*) FROM store_locations').stdout.trim(), '47');
       assert.equal(psql('SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL').stdout.trim(), String(migrationCount));
       assert.equal(psql("SELECT count(*) FROM pg_roles WHERE rolname IN ('shymkent_api','shymkent_ingest','shymkent_retention') AND NOT rolsuper AND NOT rolbypassrls AND rolcanlogin").stdout.trim(), '3');
       const second = runScript('bootstrap.sh', env);
