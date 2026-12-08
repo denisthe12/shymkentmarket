@@ -17,7 +17,7 @@
 - Store UUIDs: MAGNUM `9bddfe39-c858-44d9-9518-5cfe66ec429c`, GRAMAD `10671cc4-9b83-48a4-bc8d-d1e3b510ab47`, FMART `d67ee826-aa9b-48f0-bd52-257369e41cca`. ARBUZ gets no points.
 - Exactly 47 points: Magnum 25, F-Mart 4, Gramad 18. Gramad rows with `source` = `approximate` (10 rows, incl. №16 ShymCity) are NOT inserted.
 - No Yandex/2GIS coordinates. Gramad coordinates: OSM Nominatim (ODbL) or manual placement on the OSM map by the Owner.
-- Data sources (local, not committed): `C:\Users\ADMIN\AppData\Local\Temp\claude\s\436140235999\scratchpad\official-stores.md` (Magnum, F-Mart) and `…\scratchpad\gramad-placed.json` (Gramad).
+- Data sources (local, not committed): `.claude/handoff/official-stores.md` (Magnum, F-Mart; ignore its exploratory Gramad notes) and `.claude/handoff/gramad-placed.json` (Gramad) in this worktree, untracked.
 - `name`: chain's own label («Magnum - РЕМЗОНА», «F-Mart Аэровокзал», «GraMad №2», «Гипермаркет GraMad»; 2GIS-only rows «GraMad, пр. Тауке хана» / «GraMad, Тамерлановское шоссе»). `address`: no «г. Шымкент» prefix, one style («ул. Акпан батыра, 111»), no «(сайт: …)/2ГИС:» notes. For №9 use «ул. Казиева, 98/3».
 - Frontend copy: `dashboard.mapHint` RU «Магазины сетей в Шымкенте, цены которых мы сравниваем»; KK unchanged («Бағалары салыстырылатын Шымкенттегі желі дүкендері» already says this).
 - Integration tests need Docker Desktop running (`node scripts/ci/run-db-integration.mjs`); plain `go test` needs `GOTOOLCHAIN=auto`.
