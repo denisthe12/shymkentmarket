@@ -55,9 +55,9 @@ test('service runs at a low priority and does not skip silently', () => {
   assert.ok(service.Unit.Requires.includes('docker.service'));
 });
 
-test('timer fires at 06:00 and 15:00 Shymkent time, written in UTC, with no catch-up', () => {
+test('timer fires at 09:00 and 15:00 Shymkent time, written in UTC, with no catch-up', () => {
   const t = timer.Timer;
-  assert.deepEqual(t.OnCalendar, ['*-*-* 01:00:00 UTC', '*-*-* 10:00:00 UTC']);
+  assert.deepEqual(t.OnCalendar, ['*-*-* 04:00:00 UTC', '*-*-* 10:00:00 UTC']);
   assert.equal(one(t, 'Unit'), 'shymkent-sync.service');
   assert.equal(one(t, 'Persistent'), 'false');
   assert.equal(t.RandomizedDelaySec, undefined);
@@ -89,9 +89,9 @@ test('systemd-analyze verify accepts both units', { skip: !hasAnalyze && 'system
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
 
-test('systemd reads the schedule as 06:00 and 15:00 in Shymkent (UTC+5)', { skip: !hasAnalyze && 'systemd-analyze not installed' }, () => {
-  // The host zone is set to Almaty on purpose: the UTC suffix must still give 01:00 and 10:00 UTC, i.e. 06:00 and 15:00 at +05.
-  // lines: "Next elapse: Sat 2026-12-05 06:00:00 +05", "(in UTC): Sat 2026-12-05 01:00:00 UTC", "Iter. #2: ..."
+test('systemd reads the schedule as 09:00 and 15:00 in Shymkent (UTC+5)', { skip: !hasAnalyze && 'systemd-analyze not installed' }, () => {
+  // The host zone is set to Almaty on purpose: the UTC suffix must still give 04:00 and 10:00 UTC, i.e. 09:00 and 15:00 at +05.
+  // lines: "Next elapse: Sat 2026-12-05 09:00:00 +05", "(in UTC): Sat 2026-12-05 04:00:00 UTC", "Iter. #2: ..."
   const hours = (out, zone) => [...out.matchAll(new RegExp(`(?:Next elapse|Iter\\. #\\d+|\\(in UTC\\)): \\w+ \\d{4}-\\d\\d-\\d\\d (\\d\\d):00:00 ${zone}$`, 'gm'))].map((m) => m[1]);
   const local = new Set(); const utc = new Set();
   for (const expr of timer.Timer.OnCalendar) {
@@ -101,6 +101,6 @@ test('systemd reads the schedule as 06:00 and 15:00 in Shymkent (UTC+5)', { skip
     hours(r.stdout, '\\+05').forEach((h) => local.add(h));
     hours(r.stdout, 'UTC').forEach((h) => utc.add(h));
   }
-  assert.deepEqual([...local].sort(), ['06', '15']);
-  assert.deepEqual([...utc].sort(), ['01', '10']);
+  assert.deepEqual([...local].sort(), ['09', '15']);
+  assert.deepEqual([...utc].sort(), ['04', '10']);
 });
