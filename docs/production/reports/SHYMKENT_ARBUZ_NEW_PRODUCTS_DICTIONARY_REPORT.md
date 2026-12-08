@@ -113,7 +113,7 @@ eggs 1, tea-coffee 1, sweets 1. Вне публикуемых категорий
 | `pnpm sync` (четыре сети: Magnum и F-Mart 2026-12-08, Gramad 2026-12-07, новый Arbuz; `SYNC_MAX_SOURCE_AGE_HOURS=1000`) | PASS: ARBUZ raw 1891, Canonical 4656, Offers 5696. `unmapped: 31` — все из Magnum (4), Gramad (2), F-Mart (25): это старые карточки `pending`, их было 31 и до изменения; Arbuz — 0. |
 | `pnpm typecheck`, `test/taxonomy.test.ts` (16), `scripts/deploy/auto-gate.test.mjs` (97) | PASS. |
 | `pnpm test` на Windows | 773 PASS, 9 FAIL в `test/arbuz-module.test.ts`: тесты требуют приватный каталог и flock POSIX, на Windows не работают; с изменением не связаны. В Linux — в локальном CI. |
-| Локальный CI (`run-local.mjs`, 10 групп) | см. ниже. |
+| Локальный CI (`run-local.mjs`, 10 групп, на коммите `f6b6676`) | PASS (ALL PASSED за 237 с; группа pipeline в Linux включает `arbuz-module`). |
 | Новый образ, миграция, доставка файла на VPS | NOT_RUN: нужна отдельная явная команда Owner. |
 
 ## Выкладка (для Owner)
