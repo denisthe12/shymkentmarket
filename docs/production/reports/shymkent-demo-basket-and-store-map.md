@@ -63,7 +63,8 @@
 
 Локальный CI на коде `2d09c2d` (с неотправленным черновиком этого отчёта), 256 с: PASS contracts 4s, go 54s, schema 4s,
 pipeline 28s, frontend 72s, guard 1s, security 8s, ops 13s, postgres 29s, staging 43s. Staging включает voice/HTTP parity:
-эталонные записи voice не менялись, 47 новых точек их не затронули. GitHub CI на финальном HEAD — после push (NOT_RUN).
+эталонные записи voice не менялись, 47 новых точек их не затронули. После исправления шаблона кефира (`ec50cd4`) локальный CI повторён: снова 10/10 PASS (250 с).
+GitHub CI на финальном HEAD — после push (NOT_RUN).
 
 ## Выкатка (Owner, по runbook)
 
