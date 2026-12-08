@@ -1,13 +1,14 @@
-# Schedule of the Shymkent price sync: 06:00 and 15:00 Shymkent time (UTC+5) = 01:00 and 10:00 UTC.
+# Schedule of the Shymkent price sync: 09:00 and 15:00 Shymkent time (UTC+5) = 04:00 and 10:00 UTC.
+# Not earlier: before the Gramad delivery store opens its source returns a partial catalogue (all runs at 06:00 failed).
 # The zone is written in the expression, so the schedule does not depend on the host time zone.
 # Installed by hand on the VPS as /etc/systemd/system/shymkent-sync.timer and enabled only with the
 # explicit approval of the Owner:  systemctl enable --now shymkent-sync.timer
 # Every run needs sources/arbuz.json not older than 36 hours (delivered by hand, see README.md).
 [Unit]
-Description=Shymkent Market price sync schedule (06:00 and 15:00 Shymkent time)
+Description=Shymkent Market price sync schedule (09:00 and 15:00 Shymkent time)
 
 [Timer]
-OnCalendar=*-*-* 01:00:00 UTC
+OnCalendar=*-*-* 04:00:00 UTC
 OnCalendar=*-*-* 10:00:00 UTC
 Unit=shymkent-sync.service
 # No catch-up after downtime or a reboot: a run is started only by the schedule or by hand.
