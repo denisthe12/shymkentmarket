@@ -21,6 +21,13 @@ describe('GRAMAD_SCOPE', () => {
     for (const s of DEFAULT_PUBLISH_CATEGORIES) expect(slugs.has(s), s).toBe(!NO_OWN_LEAF.includes(s))
   })
 
+  it('keeps out the sections the source removed on 2026-12-09 (HTTP 400 "Section not found" stops the whole run)', () => {
+    for (const id of ['45857871', '45857931']) expect(GRAMAD_SCOPE.some(c => c.id === id), id).toBe(false)
+    // their slugs stay covered by the remaining leaves
+    expect(GRAMAD_SCOPE.filter(c => c.slug === 'bread').map(c => c.id)).toEqual(['45857682', '45857736'])
+    expect(GRAMAD_SCOPE.filter(c => c.slug === 'meat').map(c => c.id)).toEqual(['45857947'])
+  })
+
   it('maps the shared salt and sugar leaf to sugar', () => {
     expect(GRAMAD_SCOPE.find(c => c.id === '45857917')?.slug).toBe('sugar')
   })
