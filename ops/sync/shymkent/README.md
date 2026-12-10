@@ -16,8 +16,11 @@
 | `Dockerfile`, корневой `.dockerignore` | рабочая станция | Двухстадийный образ: Go-стадия собирает `ingest` и `prune`, рантайм Node 24 + pnpm 10.32.1 по lockfile. Без браузеров Playwright, без секретов. Пользователь `10002:10002`. |
 | `compose.sync.yml` | VPS | Проект `shymkent-sync`, сервис `sync`, внешняя сеть `shymkent-production`. Без портов и без `restart`, корень read-only, `cap_drop: ALL`, 1 ГиБ и 1 CPU. |
 | `sync.env.example` | VPS | Образец `/etc/shymkent/sync/sync.env`. |
-| `shymkent-sync.service`, `shymkent-sync.timer` | VPS | Юниты systemd этапа 3: один запуск sync и расписание 09:00 и 15:00 по Шымкенту (01:00 и 10:00 UTC). Раздел 8. |
-| `*.test.mjs` | рабочая станция | `image` (содержимое и права образа), `compose`, `schedule` (юниты и таймер), `e2e` (одноразовая БД: sources → `pnpm sync` → `ingest` → снимок). |
+| `shymkent-sync.service`, `shymkent-sync.timer` | VPS | Юниты systemd этапа 3: один запуск sync и расписание 09:00 и 15:00 по Шымкенту (04:00 и 10:00 UTC). Раздел 8. |
+| `Dockerfile.arbuz` | рабочая станция | Отдельный образ скрапа Arbuz: Node 24 + pnpm 10.32.1 + Chromium Playwright в `/opt/pw-browsers`, пользователь `10002:10002`, коммит сборки в `ARBUZ_RUN_HEAD`. Без БД, `ingest`, словаря и секретов. Раздел 9. |
+| `compose.arbuz.yml` | VPS | Проект `shymkent-arbuz`, сервис `arbuz`: без `env_file`, без сети БД, корень read-only, `cap_drop: ALL`, 1,5 ГиБ, 1 CPU, `shm_size` 512 МБ, `pids_limit` 256. Раздел 9. |
+| `shymkent-arbuz.service`, `shymkent-arbuz.timer` | VPS | Серверный скрап Arbuz раз в сутки в 07:00 по Шымкенту (02:00 UTC) с повторами. Раздел 9. |
+| `*.test.mjs` | рабочая станция | `image` и `image-arbuz` (содержимое и права образов), `compose` и `compose-arbuz`, `schedule` и `schedule-arbuz` (юниты и таймеры), `arbuz-run` (скрипт скрапа на синтетическом кандидате), `e2e` (одноразовая БД: sources → `pnpm sync` → `ingest` → снимок). |
 
 Запуск ничего не пишет вне тома `/data` (`sources/`, `sync/`, `runs/`) и `/tmp`. Словарь `data/mapping` запечён в образ:
 изменение словаря = новый образ.
@@ -27,8 +30,9 @@
 `ingest` требует прогон источника для **каждой** сети, зарегистрированной в БД (`MAGNUM`, `GRAMAD`, `FMART`, `ARBUZ`),
 иначе отказ `ingestion stores mismatch`: бандл из трёх сетей не опубликуется. `daily-sync.sh` скрапит только три сети,
 поэтому `sources/arbuz.json` должен лежать в каталоге данных заранее и быть не старше `SYNC_MAX_SOURCE_AGE_HOURS`
-(36 ч). Ручная загрузка Arbuz (`arbuz-manual.ts`) — отдельная процедура Owner; доставка файла на сервер описана в шаге 5.
-Пока свежего `arbuz.json` нет, публикация невозможна.
+(36 ч). Файл собирает серверный скрап Arbuz (раздел 9, отдельный контейнер и таймер); ручная процедура (`arbuz-manual-run.sh`,
+доставка `scp`, шаг 5) остаётся запасным путём. Пока свежего `arbuz.json` нет, публикация невозможна (правило «fail closed»
+не менялось).
 
 ## 1. Сборка и перенос образа (рабочая станция → VPS; на VPS образы не собираются)
 
@@ -96,10 +100,12 @@ printf 'RETENTION_DATABASE_URL=postgres://shymkent_retention:%s@shymkent-postgre
 
 ## 5. Доставка `arbuz.json`, затем dry-run без записи
 
-`arbuz.json` создаёт Owner на своей рабочей станции отдельной ручной процедурой Arbuz (`pipeline/scripts/arbuz-manual-run.sh`,
-`pipeline/src/cli/arbuz-manual.ts`; её порядок, учётные данные и параметры в репозиторий не вносятся). Ассистент этот шаг
-не выполняет. Файл нужен **свежий**: не старше 36 ч на момент `pnpm sync` (`SYNC_MAX_SOURCE_AGE_HOURS`), поэтому его доставляют
-непосредственно перед dry-run и перед живым запуском, и повторно, если между ними прошло больше суток.
+В штатном режиме `arbuz.json` собирает на сервере контейнер скрапа Arbuz (раздел 9); тогда доставка `scp` ниже не нужна. Запасной
+путь, если серверный скрап не включён или отказал: Owner собирает файл на рабочей станции ручной процедурой
+(`pipeline/scripts/arbuz-manual-run.sh`, `pipeline/src/cli/arbuz-manual.ts`) и доставляет его, как описано ниже. Живой запуск
+скрапа Arbuz (сервер или станция) делает только Owner, по отдельному «да»; ассистент готовит код и команды и не запускает его.
+Файл нужен **свежий**: не старше 36 ч на момент `pnpm sync` (`SYNC_MAX_SOURCE_AGE_HOURS`), поэтому при ручной доставке его
+кладут непосредственно перед dry-run и перед живым запуском, и повторно, если между ними прошло больше суток.
 
 На рабочей станции (путь к файлу — каталог источников вашего запуска):
 
@@ -116,10 +122,13 @@ install -o 10002 -g 10002 -m 640 /tmp/arbuz.json /var/lib/shymkent/sync/sources/
 rm /tmp/arbuz.json
 ```
 
-Файл не проверяется при копировании: формат, дубликаты `sourceProductId`, возраст и соответствие каждого товара утверждённой
-карточке словаря проверит dry-run ниже. Для Arbuz товар без утверждённого соответствия — ошибка (`ARBUZ: source product … has no
-approved dictionary mapping`), бандл не строится, ничего не публикуется. Такой файл замените, а словарь пополняйте отдельной задачей
-и новым образом.
+Файл не проверяется при копировании: формат, дубликаты `sourceProductId`, возраст и соответствие товаров утверждённым
+карточкам словаря проверит dry-run ниже. Товар Arbuz без **утверждённой** карточки (карточки нет или она `pending`) пропускается:
+в бандл он не попадает, а число пропущенных выводится строкой `[sync] arbuz skipped unmapped: N`, пишется в
+`skipped-unmapped.json` рядом с `bundle.json` и в ключ `skippedUnmapped` файла прогона `runs/daily-<UTC>.json`. Если пропущено
+**более 20%** товаров файла, sync падает (`ARBUZ: skipped N of M products without approved dictionary mapping (limit 20%)`),
+публикации нет: так ловится словарь не от той сети или сломанный формат id. Остальные три сети публикуются и при пропусках.
+Такие товары появятся на сайте после отдельной задачи со словарём и нового образа sync (словарь запечён в образ).
 
 Остальные источники (`magnum.json`, `gramad.json`, `fmart.json`) для dry-run берутся из `/var/lib/shymkent/sync/sources/` (владелец `10002`).
 Если их нет, их создаёт живой запуск; для dry-run без живого запуска положите проверенные файлы так же, как `arbuz.json`. Затем:
@@ -165,10 +174,10 @@ echo "exit=$?"
 (`OnCalendar=*-*-* 04:00:00 UTC`), поэтому расписание не зависит от часового пояса хоста. `Persistent=false`: пропущенный
 из-за простоя запуск не догоняется, прогон начинают только таймер или вы вручную.
 
-**Условие каждого запуска: свежий `arbuz.json` (не старше 36 ч).** Расписание не собирает Arbuz (сбор ручной, шаг 5), а `ingest`
-требует прогон всех четырёх сетей. Решение Owner: файл доставляется вручную перед окном. При двух запусках в сутки файл
-нужно обновлять не реже чем раз в 36 часов, иначе запуск завершится кодом 1 до публикации, и на сайте останутся прежние цены.
-`SYNC_STORES` остаётся в `sync.env` (четыре сети), в юнит он не вынесен.
+**Условие каждого запуска: свежий `arbuz.json` (не старше 36 ч).** Сам sync Arbuz не собирает, а `ingest` требует прогон всех
+четырёх сетей. Файл обновляет серверный скрап Arbuz (раздел 9, 02:00 UTC, за два часа до первого sync); пока он не включён, файл
+доставляется вручную перед окном (шаг 5). Если файл старше 36 часов, запуск завершится кодом 1 до публикации, и на сайте останутся
+прежние цены (правило «fail closed» не менялось). `SYNC_STORES` остаётся в `sync.env` (четыре сети), в юнит он не вынесен.
 
 Установка (root-оболочка на сервере; юниты едут во втором архиве шага 1 вместе с compose, распаковываются в `/var/lib/shymkent/release/sync`):
 
@@ -210,6 +219,79 @@ journalctl -u shymkent-sync.service -n 40 --no-pager
 `/etc/systemd/system/` и `image.env`, затем `systemctl daemon-reload`. Данные, БД и образ не затрагиваются.
 Расписание бэкапа и внешней копии — отдельная задача после этапа 3.
 
+## 9. Серверный скрап Arbuz (включается только по «да» Owner)
+
+Отдельный контейнер собирает `sources/arbuz.json` раз в сутки; образ sync остаётся без браузера. Таймер: 07:00 по Шымкенту
+(`OnCalendar=*-*-* 02:00:00 UTC`), за два часа до первого sync. Те же защиты, что у ручного скрапера, без ослаблений: потолок
+150 запросов, 30 страниц на категорию, 20 минут, 19 листьев SZPT, остановка на challenge и на 401/403/429 без обходов,
+отклонение файла при падении числа товаров более чем на 10% к принятой базе. Секретов у скрапа нет (`env_file` отсутствует).
+
+Результат ставится в `sources/arbuz.json` атомарно (временный файл рядом, `mv -T`, права `0640`) и только после полностью принятого
+прогона; при любом сбое прежний файл остаётся байт-в-байт. Состояние скрапа лежит в томе: `arbuz/baselines` (принятая база),
+`arbuz/runs/arbuz-szpt-run-<UTC>-XXXXXXXX` (лог `run.log`, 7 последних; каталог неудачного прогона сохраняется для ручного
+`--szpt-resume`, автоматического продолжения нет).
+
+| Код | Значение | Повтор |
+| --- | --- | --- |
+| `0` | новый `arbuz.json` установлен | нет |
+| `1` | сбой, который имеет смысл повторить (сеть, таймаут, потеря сессии) | да: через 20 мин, всего до трёх запусков |
+| `2` | конфигурация (нет/неверный `ARBUZ_RUN_HEAD`, `CI`, каталог, второй одновременный запуск) | нет |
+| `3` | отказ источника: challenge, 401/403/429, активный `Retry-After` | **нет, нужен человек** |
+
+Худший случай в 02:00 UTC: три попытки по 15 минут и две паузы по 20 минут заканчиваются к 03:25 UTC, до sync в 04:00 UTC. Перед
+каждым стартом юнит проверяет, что контейнер `shymkent-sync-run` не работает (иначе не стартует и пишет причину): скрап и sync
+не идут одновременно (память сервера). После трёх неудачных стартов за три часа systemd отказывает в новом старте до конца окна;
+для осознанного ручного запуска: `systemctl reset-failed shymkent-arbuz.service`.
+
+Установка (рабочая станция → VPS; на VPS ничего не собирается). Сборка только с чистого дерева на нужном коммите,
+коммит сборки передаётся build-arg и запоминается в образе (`ARBUZ_RUN_HEAD`); сборка без него завершается ошибкой:
+
+```bash
+test -z "$(git status --porcelain)" || { echo "dirty tree"; exit 1; }
+HEAD_SHA=$(git rev-parse HEAD)
+TAG=shymkent-arbuz:$(date -u +%Y%m%d)-$(git rev-parse --short=12 HEAD)
+docker build -f ops/sync/shymkent/Dockerfile.arbuz --build-arg ARBUZ_RUN_HEAD="$HEAD_SHA" -t "$TAG" .
+docker save "$TAG" | gzip > shymkent-arbuz.tar.gz
+sha256sum shymkent-arbuz.tar.gz
+tar czf shymkent-arbuz-ops.tar.gz -C ops/sync/shymkent compose.arbuz.yml shymkent-arbuz.service shymkent-arbuz.timer
+sha256sum shymkent-arbuz-ops.tar.gz
+```
+
+Образ занимает около 1,9 ГБ на диске (Chromium с системными библиотеками); чистить образы и build cache на сервере не требуется
+при 24 ГБ свободного места. Оба архива доставляются `scp` в `/tmp`, на сервере сверяются SHA-256, образ загружается
+`gunzip -c /tmp/shymkent-arbuz.tar.gz | docker load`, архив ops распаковывается в `/var/lib/shymkent/release/sync`
+(рядом с compose sync). Затем, в root-оболочке:
+
+```bash
+install -d -o 10002 -g 10002 -m 700 /var/lib/shymkent/sync/arbuz
+printf 'ARBUZ_IMAGE=%s\n' 'shymkent-arbuz:<загруженный тег>' > /etc/shymkent/sync/arbuz-image.env
+chmod 600 /etc/shymkent/sync/arbuz-image.env
+install -m 644 /var/lib/shymkent/release/sync/shymkent-arbuz.service /etc/systemd/system/shymkent-arbuz.service
+install -m 644 /var/lib/shymkent/release/sync/shymkent-arbuz.timer /etc/systemd/system/shymkent-arbuz.timer
+systemctl daemon-reload
+systemd-analyze verify /etc/systemd/system/shymkent-arbuz.service /etc/systemd/system/shymkent-arbuz.timer
+```
+
+Установка юнитов ничего не запускает. Порядок включения, каждый шаг по отдельному «да» Owner:
+
+1. Первый запуск вручную (живой скрап, обращение к источнику): `systemctl start shymkent-arbuz.service`; команда ждёт конца запуска.
+   Проверка: `systemctl show shymkent-arbuz.service -p Result -p ExecMainStatus`, `ls -l /var/lib/shymkent/sync/sources/arbuz.json`
+   (владелец `10002`, права `-rw-r-----`, свежее время), `journalctl -u shymkent-arbuz.service -n 60 --no-pager`.
+2. Dry-run sync на новом файле (шаг 5), отчёт ассистенту: сколько товаров пропущено (`skipped unmapped`).
+3. `systemctl enable --now shymkent-arbuz.timer`; `systemctl list-timers shymkent-arbuz.timer`.
+
+**Сбой источника.** Код 3 означает, что Arbuz отказал серверу (например, challenge для IP дата-центра, чего у рабочей станции
+может не быть). Повторов нет, обходы не добавляются: прежний файл остаётся годным 36 часов, дальше нужен человек (ручная процедура,
+шаг 5, или решение Owner). Решает только первый ручной запуск: если сервер получает отказ сразу, автоматизация на этом сервере
+невозможна. Сигнал о сбое: `systemctl --failed`, журнал юнита, `ExecMainStatus`; уведомлений (почта, Telegram) нет.
+
+**Остановка.** `systemctl stop shymkent-arbuz.service` останавливает контейнер за 10 секунд docker (корректного закрытия Chromium
+не гарантирует); при следующем запуске каталог прогона создаётся заново, прежний `arbuz.json` не меняется.
+
+**Откат:** `systemctl disable --now shymkent-arbuz.timer`; ручная процедура (шаг 5) продолжает работать. Полное удаление:
+два файла юнитов из `/etc/systemd/system/` и `arbuz-image.env`, `systemctl daemon-reload`, `docker image rm <тег>`, каталог
+`/var/lib/shymkent/sync/arbuz`.
+
 ## Откат
 
 Sync ничего не меняет вне тома и БД. Остановить прогон: `docker stop <контейнер>` (запись на этапе публикации транзакционна, неполный
@@ -218,5 +300,5 @@ Sync ничего не меняет вне тома и БД. Остановит�
 
 ## Чего не делать
 
-Не включать таймер без «да» Owner, не менять nginx и приложение, не запускать скрап без «да» Owner, не добавлять
+Не включать таймеры (sync и Arbuz) без «да» Owner, не менять nginx и приложение, не запускать скрап (в том числе Arbuz) без «да» Owner, не добавлять
 `GEMINI_API_KEY*`, не выводить `sync.env`, не собирать образ на VPS, не копировать данные и секреты других городов.
