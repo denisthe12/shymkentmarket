@@ -1,0 +1,34 @@
+# Shymkent Arbuz scraper: a one-shot run, started by shymkent-arbuz.service (or by hand by the Owner):
+#   docker compose -f compose.arbuz.yml run --rm --name shymkent-arbuz-run arbuz
+# The image is built on a workstation and transferred; nothing is built here.
+# Required variables (no defaults on purpose):
+#   ARBUZ_IMAGE    scraper image reference loaded on the host (Dockerfile.arbuz)
+#   SYNC_DATA_DIR  the same absolute host directory the sync project mounts (owned by UID 10002), mounted at /data;
+#                  the scraper writes sources/arbuz.json there and keeps its own state under arbuz/
+# No env_file and no secrets: the scraper needs none. Outbound internet only: the database network is not attached.
+name: shymkent-arbuz
+services:
+  arbuz:
+    image: ${ARBUZ_IMAGE:?set ARBUZ_IMAGE to the loaded Arbuz scraper image reference}
+    user: "10002:10002"
+    read_only: true
+    init: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    shm_size: 512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    cpus: "1.0"
+    pids_limit: 256
+    volumes:
+      - type: bind
+        source: ${SYNC_DATA_DIR:?set SYNC_DATA_DIR to an absolute path}
+        target: /data
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"

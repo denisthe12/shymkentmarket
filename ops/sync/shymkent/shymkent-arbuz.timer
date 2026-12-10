@@ -1,0 +1,18 @@
+# Schedule of the Shymkent Arbuz scrape: 07:00 Shymkent time (UTC+5) = 02:00 UTC, two hours before the first sync (04:00 UTC),
+# so that even three attempts (see shymkent-arbuz.service) finish before the sync starts.
+# The zone is written in the expression, so the schedule does not depend on the host time zone.
+# Installed by hand on the VPS as /etc/systemd/system/shymkent-arbuz.timer and enabled only with the
+# explicit approval of the Owner:  systemctl enable --now shymkent-arbuz.timer
+# Rollback: systemctl disable --now shymkent-arbuz.timer (the manual procedure keeps working).
+[Unit]
+Description=Shymkent Market Arbuz scrape schedule (07:00 Shymkent time)
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Unit=shymkent-arbuz.service
+# No catch-up after downtime or a reboot: a run is started only by the schedule or by hand.
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

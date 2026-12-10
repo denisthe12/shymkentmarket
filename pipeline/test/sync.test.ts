@@ -4,7 +4,7 @@ import { buildBundle } from '../src/agent/bundle.js'
 import { buildDictionary } from '../src/mapping/dictionary.js'
 import { refineCategory } from '../src/mapping/milk.js'
 import { publishCategories } from '../src/mapping/scope.js'
-import { assertFresh, buildSyncBundle } from '../src/sync/sync.js'
+import { ArbuzSkipLimitError, assertFresh, buildSyncBundle } from '../src/sync/sync.js'
 import type { SourceFile } from '../src/types.js'
 import { cp, STORE_A, STORE_B, STORE_C } from './helpers.js'
 
@@ -92,12 +92,12 @@ describe('sync', () => {
     expect(result.unmapped).toEqual([])
     expect(result.bundle.rawProducts.filter(p => p.storeCode === 'ARBUZ').map(p => p.sourceProductId)).toEqual(['milk-fixture'])
   })
-  it('refuses an unclassified Arbuz SKU even outside the requested scope', () => {
+  it('refuses a lone unclassified Arbuz SKU even outside the requested scope (over the skip limit)', () => {
     const arbuz: SourceFile = { ...meta('ARBUZ'), city: 'Almaty', products: [
       { ...a.product, sourceProductId: 'arbuz-test', sourceCategoryPath: ['Unclassified'] },
     ] }
     expect(() => buildSyncBundle([...today(), arbuz], dict, day0, new Set(['milk'])))
-      .toThrow(/ARBUZ.*no approved dictionary mapping/)
+      .toThrow(/ARBUZ.*1 of 1.*20%/)
   })
   it('refuses stale or missing source files', () => {
     const now = new Date('2026-10-07T06:00:00.000Z')
@@ -110,6 +110,67 @@ describe('sync', () => {
       const src = readFileSync(new URL(file, import.meta.url), 'utf8')
       expect(src).not.toMatch(/gemini|classifyBatch|matchBlock|GEMINI_API_KEY/)
     }
+  })
+})
+
+describe('sync ARBUZ products without an approved card', () => {
+  const at = '2026-10-07T06:00:00.000Z'
+  const item = (i: number) => cp('ARBUZ', `z${i}`, `Молоко Арбуз ${i} 1 л`, { volumeMl: 1000 })
+  // total товаров в файле; missing — индексы без карточки; pending — индексы с карточкой в статусе pending
+  const setup = (total: number, missing: number[] = [], pending: number[] = []) => {
+    const items = Array.from({ length: total }, (_, i) => item(i))
+    const carded = items.filter((_, i) => !missing.includes(i))
+    const d = buildDictionary(buildBundle(carded.map((m) => {
+      const idx = items.indexOf(m)
+      return { members: [m], method: 'deterministic' as const, confidence: 1, review: (pending.includes(idx) ? 'pending' : 'approved') as 'pending' | 'approved' }
+    }), [meta('ARBUZ')], day0))
+    const files: SourceFile[] = [...today(), { ...meta('ARBUZ'), products: items.map((m) => m.product) }]
+    return { d, files }
+  }
+  const arbuzIds = (r: ReturnType<typeof buildSyncBundle>) =>
+    r.bundle.rawProducts.filter((p) => p.storeCode === 'ARBUZ').map((p) => p.sourceProductId).sort()
+
+  it('skips ARBUZ products without an approved card and counts them', () => {
+    const { d, files } = setup(10, [4])
+    const r = buildSyncBundle(files, d, at)
+    expect(arbuzIds(r)).toEqual(['z0', 'z1', 'z2', 'z3', 'z5', 'z6', 'z7', 'z8', 'z9'])
+    expect(r.skippedUnmapped).toEqual({ ARBUZ: 1 })
+    expect(r.unmapped.filter((u) => u.storeCode === 'ARBUZ')).toEqual([expect.objectContaining({ storeCode: 'ARBUZ', sourceProductId: 'z4' })])
+  })
+  it('treats a pending card as unmapped for ARBUZ', () => {
+    const { d, files } = setup(10, [], [7])
+    const r = buildSyncBundle(files, d, at)
+    expect(arbuzIds(r)).not.toContain('z7')
+    expect(arbuzIds(r)).toHaveLength(9)
+    expect(r.skippedUnmapped.ARBUZ).toBe(1)
+    expect(r.unmapped.filter((u) => u.storeCode === 'ARBUZ').map((u) => u.sourceProductId)).toEqual(['z7'])
+  })
+  it('fails when more than 20% of ARBUZ products are skipped, passes at exactly 20%', () => {
+    const over = setup(10, [1, 2, 3])
+    expect(() => buildSyncBundle(over.files, over.d, at)).toThrow(/ARBUZ.*3 of 10.*20%/)
+    const edge = setup(10, [1, 2])
+    expect(buildSyncBundle(edge.files, edge.d, at).skippedUnmapped.ARBUZ).toBe(2)
+  })
+  it('the over-limit error carries the unmapped list and counters so the CLI can still write them', () => {
+    const { d, files } = setup(10, [1, 2, 3])
+    let caught: unknown
+    try { buildSyncBundle(files, d, at) } catch (error) { caught = error }
+    expect(caught).toBeInstanceOf(ArbuzSkipLimitError)
+    const error = caught as ArbuzSkipLimitError
+    expect(error.skippedUnmapped).toEqual({ ARBUZ: 3 })
+    expect(error.unmapped.filter((u) => u.storeCode === 'ARBUZ').map((u) => u.sourceProductId)).toEqual(['z1', 'z2', 'z3'])
+  })
+  it('refuses an ARBUZ file where every product lacks a card, so an empty ARBUZ is never published', () => {
+    const { d, files } = setup(5, [0, 1, 2, 3, 4])
+    expect(() => buildSyncBundle(files, d, at)).toThrow(/ARBUZ.*5 of 5.*20%/)
+  })
+  it('does not divide by zero for an empty ARBUZ file', () => {
+    const { d, files } = setup(0)
+    const r = buildSyncBundle(files, d, at)
+    expect(r.skippedUnmapped).toEqual({ ARBUZ: 0 })
+  })
+  it('reports no ARBUZ counter when the file set has no ARBUZ', () => {
+    expect(buildSyncBundle(today(), dict, at).skippedUnmapped).toEqual({})
   })
 })
 
