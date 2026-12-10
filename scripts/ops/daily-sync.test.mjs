@@ -203,6 +203,7 @@ test('records skippedUnmapped from skipped-unmapped.json, and {} when absent or 
       ['malformed','{"ARBUZ":4',{}],
       ['injection','{"ARBUZ":1},"exitCode":0,"x":{"a":1}',{}],
       ['non-numeric','{"ARBUZ":"4"}',{}],
+      ['leading-zero','{"ARBUZ":007}',{}],
     ];
     for(const [name,body,expected] of cases){
       const out=path.join(dir,name+'.out'),runDir=path.join(dir,name+'.runs');

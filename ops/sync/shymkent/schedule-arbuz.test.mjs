@@ -55,14 +55,14 @@ test('service is a one-shot compose run of the scraper with a 15 minute ceiling 
   assert.ok(service.Unit.Requires.includes('docker.service'));
   assert.equal(service.Install, undefined, 'the service is never enabled on its own, only the timer');
   assert.equal(s.SuccessExitStatus, undefined, 'no exit code is hidden behind success');
-  assert.deepEqual(s.ExecStopPost, ['-/usr/bin/docker rm -f shymkent-arbuz-run']);
+  assert.deepEqual(s.ExecStopPost, ['-/usr/bin/docker rm shymkent-arbuz-run']);
 });
 
 test('before a run: stale scraper container is removed, and a running sync blocks the start visibly', () => {
   const pre = service.Service.ExecStartPre;
   assert.equal(pre.length, 2);
-  assert.ok(pre.includes('-/usr/bin/docker rm -f shymkent-arbuz-run'));
-  const guard = pre.find((l) => l !== '-/usr/bin/docker rm -f shymkent-arbuz-run');
+  assert.ok(pre.includes('-/usr/bin/docker rm shymkent-arbuz-run'));
+  const guard = pre.find((l) => l !== '-/usr/bin/docker rm shymkent-arbuz-run');
   assert.ok(!guard.startsWith('-'), 'the sync check must not ignore its own failure: a failure must stop the unit');
   assert.match(guard, /shymkent-sync-run/);
   assert.match(guard, /docker ps/);
@@ -126,4 +126,16 @@ test('systemd reads the schedule as 02:00 UTC, whatever the host zone', { skip: 
   const r = spawnSync('systemd-analyze', ['calendar', '--iterations=3', one(timer.Timer, 'OnCalendar')], { encoding: 'utf8', env: { ...process.env, TZ: 'Asia/Almaty' } });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Normalized form: \*-\*-\* 02:00:00 UTC/);
+});
+
+test('the scraper wall-time budget ends before the systemd ceiling, so a slow run fails cleanly instead of being killed', () => {
+  const script = read('../../../pipeline/scripts/arbuz-server-run.sh');
+  const minutesBudget = Number(script.match(/readonly [^\n]*MINUTES=(\d+)/)?.[1]);
+  assert.ok(Number.isInteger(minutesBudget), 'MINUTES constant found');
+  assert.ok(minutesBudget < minutes(one(service.Service, 'TimeoutStartSec')), `${minutesBudget} min must be below TimeoutStartSec`);
+});
+
+test('a hand-started scraper container is never force-removed by the unit (a live one makes the start fail visibly)', () => {
+  const lines = [...service.Service.ExecStartPre, ...service.Service.ExecStopPost];
+  assert.ok(!lines.some((l) => /docker rm -f shymkent-arbuz-run/.test(l)));
 });

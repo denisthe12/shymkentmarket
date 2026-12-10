@@ -83,7 +83,7 @@ run_status_write() {
   # Содержимое вставляется в JSON как есть, поэтому принимается только строго проверенный вид {"STORE":N,...}
   if [ -f "$SKIPPED_FILE" ]; then
     raw="$(tr -d ' \t\r\n' <"$SKIPPED_FILE" 2>/dev/null | head -c 512)" || raw=""
-    if [[ "$raw" =~ ^\{(\"[A-Z_]+\":[0-9]+(,\"[A-Z_]+\":[0-9]+)*)?\}$ ]]; then skipped="$raw"; fi
+    if [[ "$raw" =~ ^\{(\"[A-Z_]+\":(0|[1-9][0-9]*)(,\"[A-Z_]+\":(0|[1-9][0-9]*))*)?\}$ ]]; then skipped="$raw"; fi
   fi
   tmp="$RUN_DIR/.tmp-$RUN_NAME"
   printf '{"version":1,"kind":"daily","startedAt":"%s","finishedAt":%s,"status":"%s","exitCode":%s,"published":%s,"stores":{%s},"stale":[%s],"retention":%s,"skippedUnmapped":%s}\n' \

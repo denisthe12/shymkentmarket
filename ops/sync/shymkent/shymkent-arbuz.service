@@ -32,12 +32,14 @@ WorkingDirectory=/var/lib/shymkent/release/sync
 EnvironmentFile=/etc/shymkent/sync/arbuz-image.env
 Environment=SYNC_DATA_DIR=/var/lib/shymkent/sync
 # A fixed container name: a second run cannot start while one is alive, and a stuck run can be removed by name.
-ExecStartPre=-/usr/bin/docker rm -f shymkent-arbuz-run
+# Non-forced: removes an exited container only. A live one (for example a hand-started run) stays, and the start then fails
+# visibly on the name conflict instead of killing that run.
+ExecStartPre=-/usr/bin/docker rm shymkent-arbuz-run
 # The scraper and the sync must never run together (memory): a running sync stops this unit visibly (no "-" prefix).
 ExecStartPre=/bin/sh -c 'if [ -n "$$(/usr/bin/docker ps -q --filter name=^shymkent-sync-run$$)" ]; then echo "shymkent-sync-run is running, not starting the Arbuz scrape" >&2; exit 1; fi'
 ExecStart=/usr/bin/docker compose -f compose.arbuz.yml run --rm --name shymkent-arbuz-run arbuz
-ExecStopPost=-/usr/bin/docker rm -f shymkent-arbuz-run
-# A normal run takes about four minutes; 15 minutes is the ceiling per attempt.
+ExecStopPost=-/usr/bin/docker rm shymkent-arbuz-run
+# A normal run takes about four minutes; 15 minutes is the ceiling per attempt (the scraper stops itself at 13).
 TimeoutStartSec=15min
 Restart=on-failure
 RestartSec=20min

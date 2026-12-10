@@ -65,7 +65,7 @@ test('success installs the candidate atomically', opts, () => {
     assert.deepEqual(fs.readdirSync(t.sources), ['arbuz.json'], 'no leftovers next to the file');
     assert.ok(!fs.readdirSync(t.sources).some((n) => n.endsWith('.tmp')));
     // Fixed budgets, manual SZPT mode, and a private layout
-    assert.ok(t.calls().includes('call --import tsx src/cli/arbuz-manual.ts --manual-szpt 150 30 20'), t.calls().join('|'));
+    assert.ok(t.calls().includes('call --import tsx src/cli/arbuz-manual.ts --manual-szpt 150 30 13'), t.calls().join('|'));
     for (const d of ['arbuz', 'arbuz/baselines', 'arbuz/runs']) {
       assert.equal(fs.statSync(path.join(t.data, d)).mode & 0o777, 0o700, d);
     }
@@ -115,7 +115,7 @@ test('refuses a second concurrent run', opts, async () => {
     const r = t.run();
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /another .*run holds the baseline lock/);
-    assert.ok(!t.calls().includes('call --import tsx src/cli/arbuz-manual.ts --manual-szpt 150 30 20'));
+    assert.ok(!t.calls().includes('call --import tsx src/cli/arbuz-manual.ts --manual-szpt 150 30 13'));
     assert.equal(fs.readFileSync(path.join(t.sources, 'arbuz.json'), 'utf8'), PREVIOUS);
   } finally { holder.kill('SIGKILL'); t.cleanup(); }
 });
@@ -245,5 +245,16 @@ test('without an accepted baseline the runner refuses (exit 2) unless the one-ti
     // the explicit flag also works on an empty baseline directory
     fs.rmSync(path.join(t.data, 'arbuz', 'baselines', 'accepted-test.json'));
     assert.equal(t.run({ ARBUZ_ALLOW_NO_BASELINE: '1' }).status, 0);
+  } finally { t.cleanup(); }
+});
+
+test('stale install temp files from an interrupted run are removed once the run lock is held', opts, () => {
+  const t = setup();
+  try {
+    fs.writeFileSync(path.join(t.sources, '.arbuz-install.OLD12345'), 'partial');
+    fs.writeFileSync(path.join(t.sources, 'magnum.json'), '{}');
+    const r = t.run();
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(fs.readdirSync(t.sources).sort(), ['arbuz.json', 'magnum.json']);
   } finally { t.cleanup(); }
 });

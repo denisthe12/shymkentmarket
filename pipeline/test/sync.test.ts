@@ -4,7 +4,7 @@ import { buildBundle } from '../src/agent/bundle.js'
 import { buildDictionary } from '../src/mapping/dictionary.js'
 import { refineCategory } from '../src/mapping/milk.js'
 import { publishCategories } from '../src/mapping/scope.js'
-import { assertFresh, buildSyncBundle } from '../src/sync/sync.js'
+import { ArbuzSkipLimitError, assertFresh, buildSyncBundle } from '../src/sync/sync.js'
 import type { SourceFile } from '../src/types.js'
 import { cp, STORE_A, STORE_B, STORE_C } from './helpers.js'
 
@@ -150,6 +150,15 @@ describe('sync ARBUZ products without an approved card', () => {
     expect(() => buildSyncBundle(over.files, over.d, at)).toThrow(/ARBUZ.*3 of 10.*20%/)
     const edge = setup(10, [1, 2])
     expect(buildSyncBundle(edge.files, edge.d, at).skippedUnmapped.ARBUZ).toBe(2)
+  })
+  it('the over-limit error carries the unmapped list and counters so the CLI can still write them', () => {
+    const { d, files } = setup(10, [1, 2, 3])
+    let caught: unknown
+    try { buildSyncBundle(files, d, at) } catch (error) { caught = error }
+    expect(caught).toBeInstanceOf(ArbuzSkipLimitError)
+    const error = caught as ArbuzSkipLimitError
+    expect(error.skippedUnmapped).toEqual({ ARBUZ: 3 })
+    expect(error.unmapped.filter((u) => u.storeCode === 'ARBUZ').map((u) => u.sourceProductId)).toEqual(['z1', 'z2', 'z3'])
   })
   it('refuses an ARBUZ file where every product lacks a card, so an empty ARBUZ is never published', () => {
     const { d, files } = setup(5, [0, 1, 2, 3, 4])

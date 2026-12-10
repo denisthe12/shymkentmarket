@@ -5,14 +5,16 @@
 #   ARBUZ_DATA_DIR — абсолютный путь тома данных (по умолчанию /data); в нём уже есть sources/ (общий с sync).
 # Раскладка: $ARBUZ_DATA_DIR/arbuz/baselines и arbuz/runs/arbuz-szpt-run-<UTC>-XXXXXXXX (0700),
 #   результат $ARBUZ_DATA_DIR/sources/arbuz.json (0640), ставится атомарно только после удачного прогона.
-# Бюджеты фиксированы: 150 запросов, 30 страниц на категорию, 20 минут. Параметров нет намеренно.
+# Бюджеты фиксированы: 150 запросов, 30 страниц на категорию, 13 минут (меньше потолка юнита в 15). Параметров нет намеренно.
 # Коды выхода: 0 успех; 1 сбой, который имеет смысл повторить; 2 конфигурация; 3 отказ источника
 #   (challenge, 401/403/429, активный Retry-After): повтор запрещён, нужен человек.
 # При любом ненулевом коде sources/arbuz.json остаётся прежним. Каталог неудачного прогона сохраняется для --resume.
 set -uo pipefail
 umask 077
 
-readonly REQUESTS=150 PAGES=30 MINUTES=20 KEEP_RUNS=7
+# 13 минут (а не 20 ручного режима): бюджет скрапера обязан закончиться раньше TimeoutStartSec=15min юнита,
+# иначе медленный прогон убьёт systemd без корректного закрытия Chromium
+readonly REQUESTS=150 PAGES=30 MINUTES=13 KEEP_RUNS=7
 
 fail_config() { echo "Arbuz: $1" >&2; exit 2; }
 
@@ -64,6 +66,8 @@ flock -n "$baseline_fd" || { echo "Arbuz: another SZPT run holds the baseline lo
 run_dir=$(mktemp -d -- "$runs/arbuz-szpt-run-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX") || exit 2
 exec {lock_fd}<"$run_dir" || exit 2
 flock -n "$lock_fd" || { echo "Arbuz: run directory is already locked" >&2; exit 2; }
+# Блокировка взята: остатки прерванной установки (SIGKILL между mktemp и mv) больше никому не нужны
+find "$sources" -maxdepth 1 -type f -name '.arbuz-install.*' -delete 2>/dev/null || true
 candidate="$run_dir/arbuz.szpt.candidate.json"
 log="$run_dir/run.log"
 printf 'head=%s\nstart_utc=%s\nrequests=%s\npages_per_category=%s\nwall_minutes=%s\n' \

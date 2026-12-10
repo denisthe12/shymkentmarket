@@ -14,6 +14,14 @@ export type Unmapped = { storeCode: StoreCode; sourceProductId: string; name: st
 /** Доля товаров Arbuz без утверждённой карточки, выше которой sync не публикует (словарь не от той сети, сломанный формат id) */
 export const ARBUZ_SKIP_LIMIT = 0.2
 
+/** Превышен порог пропуска Arbuz; несёт список и счётчики, чтобы CLI записал их до падения (они нужны для PR со словарём) */
+export class ArbuzSkipLimitError extends Error {
+  constructor(message: string, readonly unmapped: Unmapped[], readonly skippedUnmapped: Partial<Record<StoreCode, number>>) {
+    super(message)
+    this.name = 'ArbuzSkipLimitError'
+  }
+}
+
 export function assertFresh(files: SourceFile[], required: StoreCode[], now: Date, maxAgeHours: number): void {
   for (const store of required) {
     const file = files.find((f) => f.storeCode === store)
@@ -58,7 +66,7 @@ export function buildSyncBundle(files: SourceFile[], dict: Dictionary, generated
   const arbuzFile = files.find((f) => f.storeCode === 'ARBUZ')
   const skipped = skippedUnmapped.ARBUZ ?? 0
   if (arbuzFile && arbuzFile.products.length > 0 && skipped / arbuzFile.products.length > ARBUZ_SKIP_LIMIT) {
-    throw new Error(`ARBUZ: skipped ${skipped} of ${arbuzFile.products.length} products without approved dictionary mapping (limit ${ARBUZ_SKIP_LIMIT * 100}%)`)
+    throw new ArbuzSkipLimitError(`ARBUZ: skipped ${skipped} of ${arbuzFile.products.length} products without approved dictionary mapping (limit ${ARBUZ_SKIP_LIMIT * 100}%)`, unmapped, skippedUnmapped)
   }
   for (const key of [...known.keys()].sort()) {
     const card = dict.canonicals[key]!
