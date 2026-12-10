@@ -1,0 +1,48 @@
+# Shymkent Arbuz scrape: one scheduled run with retries (see shymkent-arbuz.timer). Installed by hand on the VPS:
+#   /etc/systemd/system/shymkent-arbuz.service
+# The unit never starts at boot and is never enabled on its own: only the timer is enabled, and only
+# with the explicit approval of the Owner. A manual run: systemctl start shymkent-arbuz.service
+#
+# Needs /etc/shymkent/sync/arbuz-image.env with one non-secret line naming the loaded scraper image:
+#   ARBUZ_IMAGE=shymkent-arbuz:<tag>
+# The scraper holds no secrets. It writes sources/arbuz.json atomically, and only after a fully accepted run.
+#
+# Exit status of the run (visible in "systemctl status shymkent-arbuz.service"):
+#   0 new arbuz.json installed, 1 retryable failure, 2 configuration error, 3 the source refused access
+#   (challenge, 401/403/429, active Retry-After). Codes 2 and 3 are never retried: a human decides.
+# The previous arbuz.json stays in place after any failure; the sync accepts it while it is younger than 36 hours.
+#
+# Retries: at most three starts (the first plus two) with a 20 minute pause. Worst case at 02:00 UTC:
+# 3 x 15 min + 2 x 20 min = 85 min, so it ends by 03:25 UTC, before the sync starts at 04:00 UTC.
+# After three failed starts within three hours systemd refuses another start until the window passes;
+# "systemctl reset-failed shymkent-arbuz.service" lifts that for a deliberate manual run.
+[Unit]
+Description=Shymkent Market Arbuz scrape (one run, with retries)
+Documentation=https://github.com/denisthe12/shymkentmarket/blob/main/ops/sync/shymkent/README.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+StartLimitIntervalSec=3h
+StartLimitBurst=3
+# No Condition*= lines on purpose: a missing file must fail the run visibly, not skip it silently.
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/shymkent/release/sync
+EnvironmentFile=/etc/shymkent/sync/arbuz-image.env
+Environment=SYNC_DATA_DIR=/var/lib/shymkent/sync
+# A fixed container name: a second run cannot start while one is alive, and a stuck run can be removed by name.
+ExecStartPre=-/usr/bin/docker rm -f shymkent-arbuz-run
+# The scraper and the sync must never run together (memory): a running sync stops this unit visibly (no "-" prefix).
+ExecStartPre=/bin/sh -c 'if [ -n "$$(/usr/bin/docker ps -q --filter name=^shymkent-sync-run$$)" ]; then echo "shymkent-sync-run is running, not starting the Arbuz scrape" >&2; exit 1; fi'
+ExecStart=/usr/bin/docker compose -f compose.arbuz.yml run --rm --name shymkent-arbuz-run arbuz
+ExecStopPost=-/usr/bin/docker rm -f shymkent-arbuz-run
+# A normal run takes about four minutes; 15 minutes is the ceiling per attempt.
+TimeoutStartSec=15min
+Restart=on-failure
+RestartSec=20min
+RestartPreventExitStatus=2 3
+# Low priority for the docker client only; the container itself is bounded by compose (1 CPU, 1.5 GiB).
+Nice=10
+IOSchedulingClass=idle
+CPUSchedulingPolicy=batch
