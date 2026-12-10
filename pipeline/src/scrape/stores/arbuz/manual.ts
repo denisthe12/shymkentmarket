@@ -11,6 +11,17 @@ import { ARBUZ_FULL_SCOPE } from './scope.inventory.js'
 import { assertArbuzCoverage, checkedArbuzFullScope } from './scope.js'
 import { ARBUZ_SZPT_IDENTITY, ARBUZ_SZPT_SCOPE, assertArbuzSzptCoverage, checkedArbuzSzptScope } from './szpt.js'
 
+/**
+ * Код выхода сбоя сбора: 3 — отказ источника (challenge, 401/403/429, незакрытый отказ в checkpoint, активный Retry-After),
+ * повторять нельзя и нужен человек; 1 — остальное, повтор допустим. Код 2 (конфигурация) задаётся CLI отдельно.
+ */
+export function arbuzManualExitCode(error: unknown): 1 | 3 {
+  if (isArbuzAccessFailure(error)) return 3
+  const message = error instanceof Error ? error.message : ''
+  return message.includes('checkpoint has an unresolved source access refusal') ||
+    message.includes('source Retry-After is still active') ? 3 : 1
+}
+
 export function manualArbuzBudgets(args: string[], resume = false, szpt = false) {
   const ceilings = szpt ? [150, 30, 20] : [2_000, 200, 120]
   const floors = [resume ? 1 : (szpt ? ARBUZ_SZPT_SCOPE : ARBUZ_FULL_SCOPE).length, 1, 1]

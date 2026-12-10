@@ -1,6 +1,6 @@
 import { requireArbuzBaselineLock } from '../scrape/stores/arbuz/baseline.js'
 import { createArbuzBrowserGuest } from '../scrape/stores/arbuz/guest.js'
-import { collectManualArbuz, manualArbuzBudgets } from '../scrape/stores/arbuz/manual.js'
+import { arbuzManualExitCode, collectManualArbuz, manualArbuzBudgets } from '../scrape/stores/arbuz/manual.js'
 import { assertArbuzSzptLiveApproved } from '../scrape/stores/arbuz/szpt.js'
 
 const [mode, ...args] = process.argv.slice(2)
@@ -46,7 +46,7 @@ try {
     console.error(`Arbuz: ${failure instanceof Error ? failure.message : 'manual run failed'}; ` +
       `bootstrap=${stats.bootstrapStop ?? 'none'} bootstrapRequests=${stats.bootstrapRequests} ` +
       `catalogRequests=${stats.catalogRequests} recoveryRequests=${stats.recoveryRequests ?? 0} closed=${stats.closed}`)
-    process.exitCode = 1
+    process.exitCode = arbuzManualExitCode(failure)
   } finally {
     clearTimeout(timer)
   }
