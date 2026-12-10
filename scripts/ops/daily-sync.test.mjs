@@ -47,7 +47,7 @@ test('actual scheduled shell preserves success/all-failed/dry-run/apply failure 
       assert.match(files[0],/^daily-\d{8}T\d{6}Z\.json$/,name);
       assert.equal(fs.statSync(path.join(runDir,files[0])).mode&0o777,0o644,name);
       const st=JSON.parse(fs.readFileSync(path.join(runDir,files[0]),'utf8'));
-      assert.deepEqual(Object.keys(st),['version','kind','startedAt','finishedAt','status','exitCode','published','stores','stale','retention'],name);
+      assert.deepEqual(Object.keys(st),['version','kind','startedAt','finishedAt','status','exitCode','published','stores','stale','retention','skippedUnmapped'],name);
       const ALL=['magnum','gramad','fmart'];
       const failedStores=failed.split(',').filter(x=>x.startsWith('scrape:')).map(x=>x.slice(7));
       const published=count>=2&&apply===0;
@@ -58,7 +58,7 @@ test('actual scheduled shell preserves success/all-failed/dry-run/apply failure 
       assert.deepEqual(st.stores,Object.fromEntries(ALL.map(s=>[s,failedStores.includes(s)?1:0])),name);
       assert.deepEqual(st.stale,published?ALL.filter(s=>failedStores.includes(s)):[],name);
       assert.equal(st.retention,!published?null:!o.ret?'skipped':o.prune?'failed':'ok',name);
-      if(name==='success') assert.deepEqual({...st,startedAt:0,finishedAt:0},{version:1,kind:'daily',startedAt:0,finishedAt:0,status:'finished',exitCode:0,published:true,stores:{magnum:0,gramad:0,fmart:0},stale:[],retention:'skipped'});
+      if(name==='success') assert.deepEqual({...st,startedAt:0,finishedAt:0},{version:1,kind:'daily',startedAt:0,finishedAt:0,status:'finished',exitCode:0,published:true,stores:{magnum:0,gramad:0,fmart:0},stale:[],retention:'skipped',skippedUnmapped:{}});
       if(name==='one-chain-failed') assert.deepEqual([st.exitCode,st.published,st.stale,st.stores],[3,true,['gramad'],{magnum:0,gramad:1,fmart:0}]);
       if(name==='all-failed') assert.deepEqual([st.exitCode,st.published,st.stale,st.retention],[1,false,[],null]);
       if(name==='apply-failed') assert.deepEqual([st.exitCode,st.published,st.retention],[1,false,null]);
@@ -187,5 +187,48 @@ test('INGEST_BIN and PRUNE_BIN replace go run with identical arguments and exit 
     assert.equal(bad.status,1);
     assert.ok(!fs.readFileSync(log,'utf8').includes('prune'),'no prune after failed apply');
     assert.ok(!fs.existsSync(goLog),'go must not be called');
+  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});
+
+test('records skippedUnmapped from skipped-unmapped.json, and {} when absent or malformed',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shymkent-daily-skipped-'));
+  try{
+    // fake pnpm: the sync step writes $TEST_SKIPPED_BODY into $SYNC_OUT_DIR/skipped-unmapped.json when set
+    fakeBins(dir,'if [ "$1" = sync ] && [ -n "${TEST_SKIPPED_BODY+x}" ]; then mkdir -p "$SYNC_OUT_DIR"; printf "%s" "$TEST_SKIPPED_BODY" > "$SYNC_OUT_DIR/skipped-unmapped.json"; fi\nexit 0\n');
+    const cases=[
+      ['counted','{"ARBUZ":4}',{ARBUZ:4}],
+      ['counted-pretty','{ "ARBUZ": 0 }',{ARBUZ:0}],
+      ['absent',undefined,{}],
+      ['empty-object','{}',{}],
+      ['malformed','{"ARBUZ":4',{}],
+      ['injection','{"ARBUZ":1},"exitCode":0,"x":{"a":1}',{}],
+      ['non-numeric','{"ARBUZ":"4"}',{}],
+    ];
+    for(const [name,body,expected] of cases){
+      const out=path.join(dir,name+'.out'),runDir=path.join(dir,name+'.runs');
+      const env={...process.env,PATH:dir+':'+process.env.PATH,SYNC_OUT_DIR:out,RETENTION_DATABASE_URL:'',RUN_STATUS_DIR:runDir};
+      if(body!==undefined) env.TEST_SKIPPED_BODY=body;
+      const r=spawnSync('bash',['pipeline/scripts/daily-sync.sh'],{encoding:'utf8',timeout:10000,env});
+      assert.equal(r.status,0,name+r.stderr);
+      const files=fs.readdirSync(runDir);assert.equal(files.length,1,name);
+      const st=JSON.parse(fs.readFileSync(path.join(runDir,files[0]),'utf8'));
+      assert.deepEqual(st.skippedUnmapped,expected,name);
+      assert.equal(st.exitCode,0,name);
+    }
+  }finally{fs.rmSync(dir,{recursive:true,force:true})}
+});
+
+test('a stale skipped-unmapped.json from an earlier run is not reported when this run wrote none',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shymkent-daily-skipped-stale-'));
+  try{
+    fakeBins(dir,'exit 0\n');
+    const out=path.join(dir,'out');fs.mkdirSync(out);
+    fs.writeFileSync(path.join(out,'skipped-unmapped.json'),'{"ARBUZ":9}');
+    const runDir=path.join(dir,'runs');
+    const r=spawnSync('bash',['pipeline/scripts/daily-sync.sh'],{encoding:'utf8',timeout:10000,
+      env:{...process.env,PATH:dir+':'+process.env.PATH,SYNC_OUT_DIR:out,RETENTION_DATABASE_URL:'',RUN_STATUS_DIR:runDir}});
+    assert.equal(r.status,0);
+    const st=JSON.parse(fs.readFileSync(path.join(runDir,fs.readdirSync(runDir)[0]),'utf8'));
+    assert.deepEqual(st.skippedUnmapped,{});
   }finally{fs.rmSync(dir,{recursive:true,force:true})}
 });

@@ -37,6 +37,9 @@ case "$SYNC_OUT" in
   *) SYNC_OUT="$REPO_ROOT/$SYNC_OUT" ;;
 esac
 BUNDLE="$SYNC_OUT/bundle.json"
+SKIPPED_FILE="$SYNC_OUT/skipped-unmapped.json"
+# Счётчик пропусков принадлежит только этому прогону: прошлый файл не должен попасть в новый отчёт
+rm -f "$SKIPPED_FILE" 2>/dev/null || true
 
 STORES=(magnum gramad fmart)
 started=$SECONDS
@@ -62,7 +65,7 @@ RUN_STARTED="${RUN_STAMP:0:4}-${RUN_STAMP:4:2}-${RUN_STAMP:6:2}T${RUN_STAMP:9:2}
 # $1 — running|finished, $2 — код выхода (для finished). Ошибка записи не влияет на код выхода скрипта.
 run_status_write() {
   [ -n "$RUN_DIR" ] || return 0
-  local st=$1 code=${2:-} fin=null ec=null s c i list="" stale="" tmp
+  local st=$1 code=${2:-} fin=null ec=null s c i list="" stale="" tmp skipped='{}' raw
   if [ "$st" = finished ]; then
     fin="\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\""
     ec=$code
@@ -77,9 +80,14 @@ run_status_write() {
       stale="$stale${stale:+,}\"${failed[$i]}\""
     done
   fi
+  # Содержимое вставляется в JSON как есть, поэтому принимается только строго проверенный вид {"STORE":N,...}
+  if [ -f "$SKIPPED_FILE" ]; then
+    raw="$(tr -d ' \t\r\n' <"$SKIPPED_FILE" 2>/dev/null | head -c 512)" || raw=""
+    if [[ "$raw" =~ ^\{(\"[A-Z_]+\":[0-9]+(,\"[A-Z_]+\":[0-9]+)*)?\}$ ]]; then skipped="$raw"; fi
+  fi
   tmp="$RUN_DIR/.tmp-$RUN_NAME"
-  printf '{"version":1,"kind":"daily","startedAt":"%s","finishedAt":%s,"status":"%s","exitCode":%s,"published":%s,"stores":{%s},"stale":[%s],"retention":%s}\n' \
-    "$RUN_STARTED" "$fin" "$st" "$ec" "$published" "$list" "$stale" "$retention_state" >"$tmp" &&
+  printf '{"version":1,"kind":"daily","startedAt":"%s","finishedAt":%s,"status":"%s","exitCode":%s,"published":%s,"stores":{%s},"stale":[%s],"retention":%s,"skippedUnmapped":%s}\n' \
+    "$RUN_STARTED" "$fin" "$st" "$ec" "$published" "$list" "$stale" "$retention_state" "$skipped" >"$tmp" &&
     chmod 0644 "$tmp" && mv -f "$tmp" "$RUN_DIR/$RUN_NAME"
 }
 
