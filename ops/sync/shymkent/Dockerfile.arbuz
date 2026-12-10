@@ -1,0 +1,28 @@
+# Shymkent Arbuz scraper image: Playwright Chromium + the manual SZPT scraper. Build from the repository root:
+#   docker build -f ops/sync/shymkent/Dockerfile.arbuz --build-arg ARBUZ_RUN_HEAD=<40-hex commit> -t <tag> .
+# Images are built on the workstation and transferred; nothing is built on the VPS.
+# No secrets, no database tooling, no dictionary, no ingest: the scraper only writes sources/arbuz.json to the shared volume.
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+ENV HOME=/tmp \
+    npm_config_update_notifier=false \
+    NO_UPDATE_NOTIFIER=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers
+RUN npm install -g pnpm@10.32.1 \
+ && groupadd --gid 10002 shymarbuz && useradd --uid 10002 --gid 10002 --no-create-home --shell /usr/sbin/nologin shymarbuz \
+ && install -d -o 10002 -g 10002 -m 0755 /data
+WORKDIR /app/pipeline
+COPY pipeline/package.json pipeline/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+# Chromium and its system libraries are installed as root into a path readable by UID 10002 (the pinned Playwright version from the lockfile)
+RUN pnpm exec playwright install --with-deps chromium \
+ && chmod -R a+rX /opt/pw-browsers \
+ && rm -rf /var/lib/apt/lists/*
+# The build commit is recorded in the image; a build without a valid commit fails here
+ARG ARBUZ_RUN_HEAD=
+RUN printf '%s' "$ARBUZ_RUN_HEAD" | grep -Eq '^[0-9a-f]{40}$' || { echo "ARBUZ_RUN_HEAD build-arg must be a 40-character lowercase hex commit" >&2; exit 1; }
+COPY pipeline/ ./
+ENV ARBUZ_RUN_HEAD=$ARBUZ_RUN_HEAD \
+    ARBUZ_DATA_DIR=/data
+USER 10002:10002
+VOLUME ["/data"]
+ENTRYPOINT ["bash", "/app/pipeline/scripts/arbuz-server-run.sh"]
