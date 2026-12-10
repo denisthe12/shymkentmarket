@@ -8,7 +8,7 @@ import { runArbuz } from '../src/scrape/stores/arbuz/index.js'
 import { ARBUZ_SCOPE, assertArbuzCoverage, assertArbuzScope, checkedArbuzFullScope } from '../src/scrape/stores/arbuz/scope.js'
 import { ARBUZ_FULL_SCOPE, ARBUZ_TREE_INVENTORY } from '../src/scrape/stores/arbuz/scope.inventory.js'
 import type { ArbuzCategory } from '../src/scrape/stores/arbuz/tree.js'
-import { collectManualArbuz, manualArbuzBudgets, manualArbuzOutput } from '../src/scrape/stores/arbuz/manual.js'
+import { arbuzManualExitCode, collectManualArbuz, manualArbuzBudgets, manualArbuzOutput } from '../src/scrape/stores/arbuz/manual.js'
 import { parseArbuzTree } from '../src/scrape/stores/arbuz/tree.js'
 import { DEFAULT_PUBLISH_CATEGORIES } from '../src/mapping/scope.js'
 import { openArbuzSzptBaseline } from '../src/scrape/stores/arbuz/baseline.js'
@@ -391,7 +391,10 @@ describe('Arbuz PART_04', () => {
     fetches.fetch.mockImplementation((...args) =>
       ++calls === 400 ? Promise.resolve(new Response(null, { status: 401 })) : raw(...args))
     try {
-      await expect(collectManualArbuz(() => fetches, folder, bids, signal, log, fakeClock(), newRun)).rejects.toThrow()
+      const refusal = await collectManualArbuz(() => fetches, folder, bids, signal, log, fakeClock(), newRun).catch((e: unknown) => e)
+      expect(refusal).toBeInstanceOf(Error)
+      // a refusal in the middle of the catalogue is a source refusal: exit 3, never retried by the scheduler
+      expect(arbuzManualExitCode(refusal)).toBe(3)
       expect(calls).toBe(400)
       expect(fetches.close).toHaveBeenCalledOnce()
       const status = read(join(folder, 'checkpoint/status.json'))

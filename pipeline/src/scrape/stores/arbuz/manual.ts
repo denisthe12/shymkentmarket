@@ -11,15 +11,18 @@ import { ARBUZ_FULL_SCOPE } from './scope.inventory.js'
 import { assertArbuzCoverage, checkedArbuzFullScope } from './scope.js'
 import { ARBUZ_SZPT_IDENTITY, ARBUZ_SZPT_SCOPE, assertArbuzSzptCoverage, checkedArbuzSzptScope } from './szpt.js'
 
+// Сбои, которые при повторе повторятся: отказ источника и отклонение результата защитами приёмки (падение числа товаров более
+// чем на 10%, покрытие, дрейф каталога). Повтор только тратит запросы к источнику: нужен человек (код 3).
+const NO_RETRY = /source access refusal|Retry-After is still active|candidate rejected|drop above 10%|storefront scope drift|selected leaf missing|incomplete (catalogue|category) coverage|unexpected category or page metadata|unknownLeafProducts|SZPT leaf below minimum|inconsistent SZPT|incompatible SZPT|unexpected price origin|unverified/
+
 /**
- * Код выхода сбоя сбора: 3 — отказ источника (challenge, 401/403/429, незакрытый отказ в checkpoint, активный Retry-After),
- * повторять нельзя и нужен человек; 1 — остальное, повтор допустим. Код 2 (конфигурация) задаётся CLI отдельно.
+ * Код выхода сбоя сбора: 3 — отказ источника (challenge, 401/403/429, отказ посреди сбора, незакрытый отказ в checkpoint,
+ * активный `Retry-After`) или отклонение кандидата защитами приёмки: повторять нельзя, нужен человек; 1 — остальное,
+ * повтор допустим. Код 2 (конфигурация) задаётся CLI отдельно.
  */
 export function arbuzManualExitCode(error: unknown): 1 | 3 {
   if (isArbuzAccessFailure(error)) return 3
-  const message = error instanceof Error ? error.message : ''
-  return message.includes('checkpoint has an unresolved source access refusal') ||
-    message.includes('source Retry-After is still active') ? 3 : 1
+  return error instanceof Error && NO_RETRY.test(error.message) ? 3 : 1
 }
 
 export function manualArbuzBudgets(args: string[], resume = false, szpt = false) {
@@ -103,11 +106,21 @@ export async function collectManualArbuz(
             `rows=${page.seen} available=${page.available} runUnique=${page.unique} requests=${page.requests} elapsedMs=${page.elapsedMs}`)
         },
       }, { signal, env: {}, log, clock })
-      if (file.errorCount) throw new Error('Arbuz: scrape stopped with a failed task')
+      if (file.errorCount) {
+        // Задачи, упавшие из-за отказа источника, runArbuz лишь считает; для кода выхода это отказ источника, а не обычный сбой
+        if (checkpoint.blocked || checkpoint.retryAt > (clock?.now() ?? Date.now())) {
+          throw new Error('Arbuz: source access refusal during the scrape; scrape stopped')
+        }
+        throw new Error('Arbuz: scrape stopped with a failed task')
+      }
     }
     signal.throwIfAborted()
     const file = checkpoint.assemble()
-    if (acceptSzpt) acceptSzpt(out, file)
+    if (acceptSzpt) {
+      try { acceptSzpt(out, file) } catch (error) {
+        throw new Error(`Arbuz: candidate rejected: ${error instanceof Error ? error.message : 'acceptance failed'}`, { cause: error })
+      }
+    }
     else acceptScrape(out, file, accepted => assertArbuzCoverage(accepted, scope, true, true))
     checkpoint.removePartial()
     report('PASS', file.products.length)

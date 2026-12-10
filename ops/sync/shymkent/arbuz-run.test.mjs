@@ -37,7 +37,7 @@ function setup() {
   fs.writeFileSync(path.join(bin, 'candidate'), CANDIDATE);
   const env = {
     PATH: `${bin}:${process.env.PATH}`, HOME: root, ARBUZ_DATA_DIR: data, ARBUZ_RUN_HEAD: HEAD,
-    SECRET_SHOULD_NOT_LEAK: 'x',
+    SECRET_SHOULD_NOT_LEAK: 'x', ARBUZ_ALLOW_NO_BASELINE: '1',
   };
   const run = (extra = {}, unset = []) => {
     const { STUB_EXIT = '0', STUB_PREFLIGHT_EXIT = '0', ...rest } = extra;
@@ -193,5 +193,57 @@ test('a failed run keeps its directory for --resume and does not prune', opts, (
     assert.equal(t.runDirs().length, 10, 'nine old plus the failed one');
     const failed = t.runDirs().find((n) => !n.includes('2026010'));
     assert.ok(failed && fs.existsSync(path.join(runs, failed, 'run.log')), 'log kept in the failed run directory');
+  } finally { t.cleanup(); }
+});
+
+test('exit 3 leaves a stop marker: the next run refuses before any network until the Owner removes it', opts, () => {
+  const t = setup();
+  try {
+    const first = t.run({ STUB_EXIT: '3' });
+    assert.equal(first.status, 3);
+    const marker = path.join(t.data, 'arbuz', 'access-stop');
+    assert.ok(fs.existsSync(marker), 'marker written');
+    assert.equal(fs.statSync(marker).mode & 0o777, 0o600);
+    const scrapes = () => t.calls().filter((c) => c.startsWith('call '));
+    assert.equal(scrapes().length, 1);
+    // next day's timer start: refused with 3, the scraper is not started again
+    const second = t.run();
+    assert.equal(second.status, 3, second.stderr);
+    assert.match(second.stderr, /access-stop/);
+    assert.equal(scrapes().length, 1, 'no second contact with the source');
+    assert.equal(fs.readFileSync(path.join(t.sources, 'arbuz.json'), 'utf8'), PREVIOUS);
+    // the Owner removes the marker: the run proceeds and installs the candidate
+    fs.rmSync(marker);
+    const third = t.run();
+    assert.equal(third.status, 0, third.stderr);
+    assert.equal(fs.readFileSync(path.join(t.sources, 'arbuz.json'), 'utf8'), CANDIDATE);
+  } finally { t.cleanup(); }
+});
+
+test('retryable failures (1) and config errors (2) leave no stop marker', opts, () => {
+  for (const code of ['1', '2']) {
+    const t = setup();
+    try {
+      t.run({ STUB_EXIT: code });
+      assert.ok(!fs.existsSync(path.join(t.data, 'arbuz', 'access-stop')), `code ${code}`);
+    } finally { t.cleanup(); }
+  }
+});
+
+test('without an accepted baseline the runner refuses (exit 2) unless the one-time bootstrap flag is set', opts, () => {
+  const t = setup();
+  try {
+    const refused = t.run({ ARBUZ_ALLOW_NO_BASELINE: '' });
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.match(refused.stderr, /baseline/);
+    assert.deepEqual(t.calls(), ['preflight'].slice(0, t.calls().length), 'the scraper never ran');
+    assert.ok(!t.calls().some((c) => c.startsWith('call ')));
+    // a baseline file delivered from the workstation satisfies the guard without the flag
+    fs.writeFileSync(path.join(t.data, 'arbuz', 'baselines', 'accepted-test.json'), '{}', { mode: 0o600 });
+    const ok = t.run({ ARBUZ_ALLOW_NO_BASELINE: '' });
+    assert.equal(ok.status, 0, ok.stderr);
+    // the explicit flag also works on an empty baseline directory
+    fs.rmSync(path.join(t.data, 'arbuz', 'baselines', 'accepted-test.json'));
+    assert.equal(t.run({ ARBUZ_ALLOW_NO_BASELINE: '1' }).status, 0);
   } finally { t.cleanup(); }
 });

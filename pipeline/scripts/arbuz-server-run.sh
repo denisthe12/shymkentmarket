@@ -45,6 +45,19 @@ private_dir "$state"
 private_dir "$baseline_dir"
 private_dir "$runs"
 
+# Отказ источника (код 3) оставляет метку: следующий запуск (таймер на следующие сутки) не обращается к источнику,
+# пока Owner не удалит файл. Повтор после отказа запрещён, нужен человек.
+stop_marker="$state/access-stop"
+if [[ -e $stop_marker ]]; then
+  echo "Arbuz: a previous run was refused by the source ($stop_marker exists); the Owner must review and remove it" >&2
+  exit 3
+fi
+# Без принятой базы защита «падение более чем на 10%» молчит: первый серверный запуск требует базу с рабочей станции
+# (accepted-*.json в baselines) или явного однократного ARBUZ_ALLOW_NO_BASELINE=1 (только для ручного первого запуска).
+if ! compgen -G "$baseline_dir/accepted-*.json" >/dev/null && [[ ${ARBUZ_ALLOW_NO_BASELINE:-} != 1 ]]; then
+  fail_config "no accepted baseline in $baseline_dir; deliver the accepted baseline file or set ARBUZ_ALLOW_NO_BASELINE=1 for the first manual run"
+fi
+
 # Один скрап за раз: блокировка общего каталога baseline, затем каталога прогона
 exec {baseline_fd}<"$baseline_dir" || exit 2
 flock -n "$baseline_fd" || { echo "Arbuz: another SZPT run holds the baseline lock" >&2; exit 2; }
@@ -67,6 +80,7 @@ statuses=("${PIPESTATUS[@]}")
 trap - INT TERM
 scraper_status=${statuses[0]}
 if (( scraper_status != 0 )); then
+  if (( scraper_status == 3 )); then : >"$stop_marker" || true; fi
   printf 'FAIL exit=%s %s\n' "$scraper_status" "$run_dir" >&2
   exit "$scraper_status"
 fi
