@@ -62,7 +62,7 @@ test('parseStateText upgrades canonical v1 and rejects noncanonical v1', () => {
   assert.throws(() => parseStateText(JSON.stringify(v1Latched)), /state_noncanonical/);
 });
 test('openState reads a v1 file and saves canonical v2', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aktau-state-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shymkent-state-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.chmodSync(dir, 0o700);
   const file = path.join(dir, 'state.json');
@@ -76,7 +76,7 @@ test('openState reads a v1 file and saves canonical v2', t => {
   assert.ok(text.includes('"queue"') && !text.includes('pending'));
 });
 test('openState starts from an empty v2 state', t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aktau-state-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shymkent-state-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.chmodSync(dir, 0o700);
   const s = openState(dir);

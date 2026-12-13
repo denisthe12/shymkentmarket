@@ -8,13 +8,12 @@ import https from 'node:https';
 import { once } from 'node:events';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { main } from './monitor-go-production.mjs';
-import { renderUnits } from './render-monitor-units.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const env = { PATH: path.dirname(process.execPath)+':'+process.env.PATH, HOME: process.env.HOME };
 async function fixture(t) {
   assert.notEqual(process.geteuid(),0);
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aktau-telegram-'));fs.chmodSync(dir,0o700);
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shymkent-telegram-'));fs.chmodSync(dir,0o700);
   const state=path.join(dir,'state');fs.mkdirSync(state,{mode:0o700});
   const key=path.join(dir,'tls.key'),cert=path.join(dir,'tls.pem');
   execFileSync('openssl',['req','-x509','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-days','1','-subj','/CN=localhost',
@@ -50,7 +49,7 @@ const notify=createTelegramNotifier({token:process.env.FIXTURE_TOKEN,admin:proce
  assert.equal(new URL(u).origin,'https://api.telegram.org');assert.equal(o.rejectUnauthorized,true);
  return https.request(process.env.FIXTURE_BASE+new URL(u).pathname,{...o,...(process.env.FIXTURE_TRUST==='yes'?{ca:fs.readFileSync(process.env.FIXTURE_CA)}:{})},c);
 }});
-const check=()=>process.env.FIXTURE_HEALTHY==='yes'?{outcome:'PASS',requests:5,records:['live','ready','categories','products','dashboard'].map(endpoint=>({endpoint,outcome:'PASS',schemaClass:'valid',statusClass:'2xx'}))}:{outcome:'FAIL'};
+const check=()=>process.env.FIXTURE_HEALTHY==='yes'?{outcome:'PASS',requests:6,records:['live','ready','categories','products','dashboard','site'].map(endpoint=>({ endpoint,outcome: 'PASS', schemaClass: 'valid', statusClass: endpoint === 'site' ? '3xx' : '2xx' }))}:{outcome:'FAIL'};
 process.stdout.write(JSON.stringify(await runMonitor({directory:process.env.FIXTURE_STATE,notify,check,now:()=>Number(process.env.FIXTURE_UTC)})));
 `,{mode:0o600});
   const childEnv=(trust=true)=>({...env,FIXTURE_TOKEN:token,FIXTURE_ADMIN:admin,FIXTURE_BASE:base,FIXTURE_CA:cert,FIXTURE_TRUST:trust?'yes':'no',
@@ -75,7 +74,7 @@ for(const mode of ['lost','reject','untrusted'])test('Telegram '+mode+' is resen
   assert.equal(f.receipts().length,mode==='lost'?1:0);
   f.mode='ok';const second=await f.run();assert.equal(second.queued,0);
   const receipts=f.receipts();assert.equal(receipts.length,mode==='lost'?2:1);
-  assert.match(lines(receipts.at(-1))[0],/^ALERT — Aktau Market Go API \(повтор, попытка 2\)$/);
+  assert.match(lines(receipts.at(-1))[0],/^ALERT — Shymkent Market API \(повтор, попытка 2\)$/);
   assert.ok(eventTag(receipts.at(-1)));
   if(mode==='lost')assert.equal(eventTag(receipts[0]),eventTag(receipts[1]));
   assert.equal((await f.run()).queued,0);assert.equal(f.receipts().length,receipts.length);
@@ -93,7 +92,7 @@ test('Telegram 10000 ms timeout is retried next run',{timeout:30000},async t=>{
   assert.equal(eventTag(r[0]),eventTag(r[1]));assert.match(lines(r[1])[0],/\(повтор, попытка 2\)$/);
 });
 test('explicit Telegram mode fails closed before state/network; no fallback on unknown mode',async()=>{
-  for(const values of [{AKTAU_MONITOR_DELIVERY:'telegram'},{AKTAU_MONITOR_DELIVERY:'other'}]){
+  for(const values of [{SHYMKENT_MONITOR_DELIVERY:'telegram'},{SHYMKENT_MONITOR_DELIVERY:'other'}]){
     let out;assert.equal(await main(['--run'],values,s=>{out=s}),2);assert.equal(JSON.parse(out).reason,'delivery_not_configured');
   }
   await main([],new Proxy({},{get(){assert.fail('offline config read')}}),()=>{});
@@ -106,17 +105,4 @@ test('v1 latched state upgrades and is resent',{timeout:15000},async t=>{
   const receipts=f.receipts();assert.deepEqual(receipts.map(x=>x.type),['ALERT','RECOVERED']);
   assert.match(lines(receipts[0])[0],/\(повтор, попытка 2\)$/);assert.equal(eventTag(receipts[0]),'aaaa');
   assert.doesNotMatch(lines(receipts[1])[0],/повтор/);
-});
-test('Telegram env selection is explicit and all four inactive templates pass systemd verification',t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aktau-telegram-units-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const units=path.join(dir,'etc/systemd/system');fs.mkdirSync(units,{recursive:true});fs.mkdirSync(path.join(dir,'usr/bin'),{recursive:true});
-  fs.copyFileSync(process.execPath,path.join(dir,'usr/bin/node'));fs.chmodSync(path.join(dir,'usr/bin/node'),0o555);
-  for(const name of ['basic','sysinit','shutdown','network-online','timers'])fs.writeFileSync(path.join(units,name+'.target'),'[Unit]\nDescription=Fixture target\nDefaultDependencies=no\n');
-  const p={user:'monitor-fixture',node:'/usr/bin/node',source:'/opt/aktau-monitor/releases/'+'a'.repeat(40)};
-  for(const delivery of ['https','telegram']){
-    const rendered=renderUnits({...p,delivery});assert.match(rendered['aktau-go-monitor.service'],new RegExp('EnvironmentFile=/etc/aktau-monitor/'+(delivery==='telegram'?'telegram':'receiver')+'\\.env'));
-    for(const [name,value]of Object.entries(rendered))fs.writeFileSync(path.join(units,name),value);
-    execFileSync('systemd-analyze',['verify','--root='+dir,'--man=no','aktau-go-monitor.service','aktau-go-monitor.timer','aktau-sync-report.service','aktau-sync-report.timer'],{env,stdio:['ignore','pipe','pipe'],timeout:10000});
-  }
-  assert.throws(()=>renderUnits({...p,delivery:'../../secret'}));
 });

@@ -27,7 +27,7 @@ for (const kind of ['ok','no_chat','bad_chat','group','no_message','zero_message
       assert.deepEqual(Object.keys(options.headers).sort(),['Accept','Content-Length','Content-Type']);
       const req=new EventEmitter();req.destroy=()=>{destroyed++};req.end=body=>{
         sent=JSON.parse(body);assert.deepEqual(Object.keys(sent).sort(),['chat_id','text']);assert.equal(sent.chat_id,admin);
-        assert.equal(sent.text,'ALERT — Aktau Market Go API\nСервис недоступен\nUTC 1970-01-01T00:01:40Z · событие #aaaa');assert.ok(!body.includes(event.id));
+        assert.equal(sent.text,'ALERT — Shymkent Market API\nСервис недоступен\nUTC 1970-01-01T00:01:40Z · событие #aaaa');assert.ok(!body.includes(event.id));
         assert.equal(options.headers['Content-Length'],Buffer.byteLength(body));
         if(['timeout','abort'].includes(kind))return;
         queueMicrotask(()=>{
@@ -63,9 +63,9 @@ test('invalid event and pre-cancelled operation perform no request',async()=>{
   const c=new AbortController();c.abort();assert.equal(await notify(event,c.signal),false);
 });
 const iso='UTC 1970-01-01T00:01:40Z · событие #aaaa';
-test('ALERT text with tag, seconds precision',()=>assert.equal(formatEventText(event),'ALERT — Aktau Market Go API\nСервис недоступен\n'+iso));
-test('retry is marked on the first line',()=>assert.equal(formatEventText({...event,attempts:3}).split('\n')[0],'ALERT — Aktau Market Go API (повтор, попытка 3)'));
-test('RECOVERED text',()=>assert.equal(formatEventText({...event,type:'incident_recovered'}),'RECOVERED — Aktau Market Go API\nРабота восстановлена\n'+iso));
+test('ALERT text with tag, seconds precision',()=>assert.equal(formatEventText(event),'ALERT — Shymkent Market API\nСервис недоступен\n'+iso));
+test('retry is marked on the first line',()=>assert.equal(formatEventText({...event,attempts:3}).split('\n')[0],'ALERT — Shymkent Market API (повтор, попытка 3)'));
+test('RECOVERED text',()=>assert.equal(formatEventText({...event,type:'incident_recovered'}),'RECOVERED — Shymkent Market API\nРабота восстановлена\n'+iso));
 test('sender rejects empty and 4097-char text without a request',async()=>{
   const send=createTelegramSender(config,{request:()=>assert.fail('network')});
   for(const t of ['','x'.repeat(4097),undefined,5])assert.equal(await send(t),false);

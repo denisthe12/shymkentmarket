@@ -12,11 +12,11 @@ import { createVerifier } from './verify-go-production.mjs';
 import { openState } from './monitor-state.mjs';
 import { runMonitor, createNotifier, main, trimQueue } from './monitor-go-production.mjs';
 
-const healthy = () => ({ outcome: 'PASS', requests: 5, records: ['live','ready','categories','products','dashboard'].map(endpoint => ({ endpoint, outcome: 'PASS', schemaClass: 'valid', statusClass: '2xx' })) });
+const healthy = () => ({ outcome: 'PASS', requests: 6, records: ['live','ready','categories','products','dashboard','site'].map(endpoint => ({ endpoint, outcome: 'PASS', schemaClass: 'valid', statusClass: endpoint === 'site' ? '3xx' : '2xx' })) });
 const bad = () => ({ outcome: 'BLOCKED', reason: 'PRIVATE_SENTINEL', records: [] });
 const BAD_FAILURE = { endpoint: 'none', reason: 'incomplete', statusClass: 'none', latencyMs: null };
 function fixture(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aktau-monitor-test-')); fs.chmodSync(dir, 0o700);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shymkent-monitor-test-')); fs.chmodSync(dir, 0o700);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let time = 100000, fail = false, sends = [];
   const run = (check = healthy, extra = {}) => runMonitor({ directory: dir, check, now: () => time,
@@ -44,6 +44,10 @@ test('zero-success-ever and a single failure followed by success', async t => {
   const f = fixture(t); assert.equal((await f.run(bad)).outcome, 'DEGRADED');
   assert.equal((await f.run()).outcome, 'OK'); assert.equal(f.sends.length, 0);
   await f.run(bad); await f.run(bad); assert.equal(f.sends[0].type, 'incident_opened');
+});
+test('five passing records are not healthy', async t => {
+  const f = fixture(t); const old = { outcome: 'PASS', requests: 5, records: healthy().records.slice(0, 5) };
+  assert.equal((await f.run(() => old)).outcome, 'DEGRADED');
 });
 test('undelivered ALERT keeps probing and arrives before RECOVERED', async t => {
   const f = fixture(t); f.failing(true); let probes = 0; const good = () => { probes++; return healthy() };
@@ -169,7 +173,7 @@ test('actual CLI exit codes and stderr are bounded with synthetic missing config
 });
 test('main maps outcomes to exit codes: INCIDENT/DEGRADED 1, RECOVERED/OK 0', async t => {
   const f = fixture(t); let time = 100000;
-  const env = { AKTAU_MONITOR_STATE_DIR: f.dir, AKTAU_MONITOR_RECEIVER_URL: 'https://alerts.example.invalid/', AKTAU_MONITOR_RECEIVER_TOKEN: 'synthetic-token-123456' };
+  const env = { SHYMKENT_MONITOR_STATE_DIR: f.dir, SHYMKENT_MONITOR_RECEIVER_URL: 'https://alerts.example.invalid/', SHYMKENT_MONITOR_RECEIVER_TOKEN: 'synthetic-token-123456' };
   const step = async check => { const out = []; const code = await main(['--run'], env, x => out.push(x), { check, now: () => (time += 60000) }); return [JSON.parse(out[0]).outcome, code]; };
   const hit = mock.method(https, 'request', (_u, _o, cb) => { const r = new EventEmitter(); r.destroy = () => {}; r.end = () => queueMicrotask(() => { const res = new EventEmitter(); res.statusCode = 204; res.destroy = () => {}; cb(res); }); return r; });
   try {
@@ -204,14 +208,14 @@ test('loopback integration: existing verifier, durable state and real HTTP deliv
     if (req.method === 'POST') { let body = ''; req.on('data', b => { body += b }); req.on('end', () => { messages.push({ body: JSON.parse(body), id: req.headers['idempotency-key'] }); res.writeHead(204); res.end(); }); return; }
     gets++; res.setHeader('content-type', 'application/json');
     if (unavailable) { res.writeHead(503); res.end('{}'); return; }
-    const value = { '/health/live': { status: 'ok' }, '/health/ready': { status: 'ready' }, '/api/categories': data('categories'), '/api/products?limit=1': data('products').slice(0,1), '/api/dashboard': data('dashboard') }[req.url];
+    const value = { '/health/live': { status: 'ok' }, '/health/ready': { status: 'ready' }, '/api/categories': data('categories'), '/api/products?limit=1': data('products').slice(0,1), '/api/dashboard': data('dashboard'), '/ru': {} }[req.url];
     res.end(JSON.stringify(value));
   });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const base = 'http://127.0.0.1:' + server.address().port;
   const check = () => createVerifier({ get: async (url, options) => {
-    const target = new URL(url); assert.equal(target.origin, 'https://api.aktau.market');
+    const target = new URL(url); assert.ok(['http://127.0.0.1:18080', 'https://shymkent.market'].includes(target.origin));
     const response = await fetch(base + target.pathname + target.search, { redirect: 'error', signal: AbortSignal.timeout(options.milliseconds) });
     return { status: response.status, type: response.headers.get('content-type'), text: await response.text() };
   } })();
@@ -220,7 +224,7 @@ test('loopback integration: existing verifier, durable state and real HTTP deliv
   assert.equal((await f.run(check, { notify })).outcome, 'DEGRADED');
   assert.equal((await f.run(check, { notify })).outcome, 'INCIDENT'); unavailable = false;
   assert.equal((await f.run(check, { notify })).outcome, 'RECOVERED');
-  assert.equal(gets, 12); assert.deepEqual(messages.map(m => m.body.type), ['incident_opened','incident_recovered']);
+  assert.equal(gets, 14); assert.deepEqual(messages.map(m => m.body.type), ['incident_opened','incident_recovered']);
   assert.notEqual(messages[0].id, messages[1].id);
 });
 for (const kind of ['success', 'redirect', 'timeout', 'error', 'shutdown']) test('HTTPS notification ' + kind, async () => {

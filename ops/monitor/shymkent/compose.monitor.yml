@@ -1,0 +1,57 @@
+# Shymkent API monitor and daily report: one-shot runs started by shymkent-monitor.service and
+# shymkent-report.service (or by hand by the Owner), from /var/lib/shymkent/release/monitor:
+#   docker compose -f compose.monitor.yml run --rm --name shymkent-monitor-run monitor
+#   docker compose -f compose.monitor.yml run --rm --name shymkent-report-run report
+# The image is built on a workstation and transferred; nothing is built here.
+# Required variables (no defaults on purpose):
+#   MONITOR_IMAGE      monitor image reference loaded on the host (ops/monitor/shymkent/Dockerfile)
+#   MONITOR_STATE_DIR  absolute host directory for the monitor state (owned by UID 10002, mode 0700)
+#   SYNC_DATA_DIR      the same host directory the sync project mounts; the report reads it read-only
+# Secrets (BOT_TOKEN, ADMIN_ID) are only in the root-owned env_file on the server, never in this file.
+# host networking: the probes need both 127.0.0.1 (local API health) and the public domain.
+name: shymkent-monitor
+x-common: &common
+  image: ${MONITOR_IMAGE:?set MONITOR_IMAGE to the loaded monitor image reference}
+  user: "10002:10002"
+  read_only: true
+  init: true
+  network_mode: host
+  env_file:
+    - /etc/shymkent/monitor/telegram.env
+  tmpfs:
+    - /tmp:size=16m
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  mem_limit: 128m
+  cpus: "0.5"
+  pids_limit: 64
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+services:
+  monitor:
+    <<: *common
+    command: ["scripts/ops/monitor-go-production.mjs", "--run"]
+    environment:
+      SHYMKENT_MONITOR_DELIVERY: telegram
+      SHYMKENT_MONITOR_STATE_DIR: /state
+    volumes:
+      - type: bind
+        source: ${MONITOR_STATE_DIR:?set MONITOR_STATE_DIR to an absolute path}
+        target: /state
+  report:
+    <<: *common
+    command: ["scripts/ops/sync-report.mjs", "--run"]
+    volumes:
+      - type: bind
+        source: ${MONITOR_STATE_DIR:?set MONITOR_STATE_DIR to an absolute path}
+        target: /state
+        read_only: true
+      - type: bind
+        source: ${SYNC_DATA_DIR:?set SYNC_DATA_DIR to an absolute path}
+        target: /data
+        read_only: true

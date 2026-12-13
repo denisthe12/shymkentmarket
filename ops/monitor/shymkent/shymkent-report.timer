@@ -1,0 +1,11 @@
+# Daily report at 10:30 UTC (15:30 Shymkent, UTC+5), after the second sync slot. Catches up once after downtime.
+[Unit]
+Description=Shymkent Market daily report (10:30 UTC)
+
+[Timer]
+OnCalendar=*-*-* 10:30:00 UTC
+Persistent=true
+Unit=shymkent-report.service
+
+[Install]
+WantedBy=timers.target

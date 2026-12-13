@@ -1,0 +1,12 @@
+# Runs the Shymkent API monitor every 5 minutes after the previous run finished. No catch-up after downtime.
+[Unit]
+Description=Shymkent Market API monitor (every 5 minutes)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+Persistent=false
+Unit=shymkent-monitor.service
+
+[Install]
+WantedBy=timers.target

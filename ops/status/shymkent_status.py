@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
-"""Read-only status of the production VPS on one screen.
+"""Read-only status of the Shymkent Market server on one screen.
 
-Run as root:  sudo python3 -I -B /usr/local/sbin/adilbaga-status
+Run as root:  sudo python3 -I -B /usr/local/sbin/shymkent-status
 
-Reads only: /etc/adilbaga/release.env (the API_IMAGE tag), docker inspect/ps/images,
-systemd unit properties, sync run files, the monitor state file, the last journal
-lines of aktau-sync and aktau-go-monitor, GET http://127.0.0.1:8080/health/live,
+Reads only: docker inspect/images, the image.env files (image tags, not secret), systemd unit
+properties, sync run files, the mtime of sources/arbuz.json and arbuz/access-stop, the monitor
+state file, the last journal lines of shymkent-monitor, GET http://127.0.0.1:18080/health/live,
 /health/ready and /api/dashboard (snapshotAt only), df and /proc.
-Never reads api.env, aktau-sync.env, telegram.env or any other secret; changes nothing.
+Never opens telegram.env, sync.env or anything under /etc/shymkent/secrets; changes nothing.
 Lines starting with "! " are warnings. Last line: RESULT=OK or RESULT=WARN n=<count>.
 Exit 0 on OK, 1 on WARN, 2 on usage. Python stdlib only.
 """
 import datetime as dt
 import json
 import os
-import pwd
 import re
-import selectors
-import signal
 import socket
 import subprocess
 import sys
@@ -25,28 +22,26 @@ import time
 import urllib.error
 import urllib.request
 
-RELEASE_ENV = '/etc/adilbaga/release.env'
-RUNS_DIR = '/var/lib/aktau-sync/runs'
-MONITOR_STATE = '/var/lib/aktau-monitor/state/state.json'
-SYNC_CHECKOUT = '/opt/aktau-sync'
-GO_BIN = '/usr/local/go/bin/go'
-GIT_BIN = '/usr/bin/git'
-SYNC_USER = 'aktau-sync'
-GIT_TIMEOUT = 15
-GIT_STDOUT_LIMIT = 256 << 10
+API = 'http://127.0.0.1:18080'
+CONTAINERS = ('shymkent-app-api-1', 'shymkent-app-frontend-1', 'shymkent-postgres')
+IMAGE_ENVS = {'sync': '/etc/shymkent/sync/image.env', 'arbuz': '/etc/shymkent/sync/arbuz-image.env',
+              'monitor': '/etc/shymkent/monitor/image.env'}
+IMAGE_KEYS = {'sync': 'SYNC_IMAGE', 'arbuz': 'ARBUZ_IMAGE', 'monitor': 'MONITOR_IMAGE'}
+TIMERS = ('shymkent-sync', 'shymkent-arbuz', 'shymkent-monitor', 'shymkent-report')
+RUNS_DIR = '/var/lib/shymkent/sync/runs'
+ARBUZ_FILE = '/var/lib/shymkent/sync/sources/arbuz.json'
+ARBUZ_STOP = '/var/lib/shymkent/sync/arbuz/access-stop'
+MONITOR_STATE = '/var/lib/shymkent/monitor/state/state.json'
 REBOOT_FLAG = '/var/run/reboot-required'
-API = 'http://127.0.0.1:8080'
-CONTAINER = 'adilbaga-api'
-SERVICES = ('docker', 'cloudflared')
-TIMERS = ('aktau-sync', 'aktau-go-monitor', 'aktau-sync-report')
-RUN_NAME = re.compile(r'^(daily|weekly)-\d{8}T\d{6}Z\.json$')
-KEPT = re.compile(r'"?kept_count"?\s*[=:]\s*(\d+)')
-DELETED = re.compile(r'"?deleted_count"?\s*[=:]\s*(\d+)')
+RUN_NAME = re.compile(r'^daily-\d{8}T\d{6}Z\.json$')
 INSPECT = ('{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}'
            '|{{.RestartCount}}|{{.State.StartedAt}}')
+# Files this tool must never open, whatever a section asks for.
+FORBIDDEN = ('telegram.env', 'sync.env', '/etc/shymkent/secrets')
 
-SNAPSHOT_MAX_AGE = 13 * 3600   # dailies at 01:00 and 13:00 UTC, about 3 min each
-DAILY_MAX_AGE = 13 * 3600
+SNAPSHOT_MAX_AGE = 19 * 3600   # sync at 04:00 and 10:00 UTC: the longest gap (10:00 -> 04:00) is 18 h
+DAILY_MAX_AGE = 19 * 3600
+ARBUZ_MAX_AGE = 26 * 3600      # the scrape runs daily at 02:00 UTC
 RUN_STUCK = 25 * 60
 MONITOR_MAX_AGE = 15 * 60      # timer every 5 min
 DISK_WARN_PCT = 85
@@ -55,54 +50,9 @@ SYNC_EXIT = {1: 'not published', 3: 'published, some stores from the previous fi
              4: 'published, snapshot retention failed'}
 
 
-class CheckoutUnavailable(Exception):
-    """Bounded diagnostic for checkout inspection, without Git output."""
-
-
-def checkout_git(args, uid, gid):
-    deadline = time.monotonic() + GIT_TIMEOUT
-    try:
-        child = subprocess.Popen(
-            [GIT_BIN, '--no-optional-locks', '-c', 'core.fsmonitor=false',
-             '-c', 'core.hooksPath=/dev/null', '-C', SYNC_CHECKOUT, *args],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            cwd='/', user=uid, group=gid, extra_groups=(), start_new_session=True,
-            close_fds=True, shell=False,
-            env={'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent', 'XDG_CONFIG_HOME': '/nonexistent',
-                 'GIT_CONFIG_NOSYSTEM': '1', 'LC_ALL': 'C', 'TZ': 'UTC'},
-        )
-    except (OSError, ValueError, subprocess.SubprocessError):
-        raise CheckoutUnavailable('could not start Git as aktau-sync') from None
-    with child:
-        complete = False
-        try:
-            data = bytearray()
-            with selectors.DefaultSelector() as selector:
-                selector.register(child.stdout, selectors.EVENT_READ)
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not selector.select(remaining):
-                        raise CheckoutUnavailable('Git timed out')
-                    chunk = os.read(child.stdout.fileno(), min(8192, GIT_STDOUT_LIMIT + 1 - len(data)))
-                    if not chunk:
-                        break
-                    data.extend(chunk)
-                    if len(data) > GIT_STDOUT_LIMIT:
-                        raise CheckoutUnavailable('Git output exceeded limit')
-            if child.wait(timeout=max(0, deadline - time.monotonic())) != 0:
-                raise CheckoutUnavailable('Git failed as aktau-sync')
-            complete = True
-            return data.decode('utf-8', errors='replace')
-        except subprocess.TimeoutExpired:
-            raise CheckoutUnavailable('Git timed out') from None
-        except OSError:
-            raise CheckoutUnavailable('could not read Git result') from None
-        finally:
-            if not complete:
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+def forbid(path):
+    if any(f in path for f in FORBIDDEN):
+        raise PermissionError('refusing to open a secret file')
 
 
 class Host:
@@ -120,23 +70,8 @@ class Host:
         except subprocess.TimeoutExpired:
             return 124, ''
 
-    def checkout(self):
-        try:
-            account = pwd.getpwnam(SYNC_USER)
-        except (KeyError, OSError):
-            raise CheckoutUnavailable('aktau-sync account unavailable') from None
-        if account.pw_name != SYNC_USER or account.pw_uid <= 0 or account.pw_gid <= 0:
-            raise CheckoutUnavailable('unsafe aktau-sync identity')
-        if self.euid() != 0:
-            raise CheckoutUnavailable('privileged launcher unavailable')
-        head = checkout_git(('rev-parse', '--short', 'HEAD'), account.pw_uid, account.pw_gid).strip()
-        if not re.fullmatch(r'[0-9a-f]{4,64}', head):
-            raise CheckoutUnavailable('unexpected Git revision')
-        dirty = checkout_git(('status', '--porcelain', '--untracked-files=no'),
-                             account.pw_uid, account.pw_gid)
-        return head, sum(bool(line.strip()) for line in dirty.splitlines())
-
     def read(self, path):
+        forbid(path)
         with open(path, encoding='utf-8') as f:
             return f.read(1 << 20)
 
@@ -146,11 +81,17 @@ class Host:
     def exists(self, path):
         return os.path.exists(path)
 
+    def mtime(self, path):
+        try:
+            return os.stat(path).st_mtime
+        except OSError:
+            return None
+
     def http(self, path, timeout=5):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         start = time.monotonic()
         try:
-            with opener.open(urllib.request.Request(API + path, headers={'User-Agent': 'adilbaga-status'}),
+            with opener.open(urllib.request.Request(API + path, headers={'User-Agent': 'shymkent-status'}),
                              timeout=timeout) as resp:
                 body, status = resp.read(8 << 20), resp.status
         except urllib.error.HTTPError as e:
@@ -187,7 +128,7 @@ class Report:
 
 
 def parse_time(value):
-    """ISO UTC string (2026-11-15T13:03:12.000Z, nanoseconds allowed) -> epoch seconds or None."""
+    """ISO UTC string (2026-12-13T10:03:12.000Z, nanoseconds allowed) -> epoch seconds or None."""
     if not isinstance(value, str) or len(value) < 19:
         return None
     try:
@@ -210,11 +151,6 @@ def age(seconds):
     return '%dd%02dh' % (s // 86400, s % 86400 // 3600)
 
 
-def tag(image):
-    t = image.rpartition(':')[2] if ':' in image else image
-    return t[:7] if re.fullmatch(r'[0-9a-f]{40}', t) else t
-
-
 def systemd_props(h, unit, *props):
     cmd = ['systemctl', 'show', unit]
     for p in props:
@@ -232,32 +168,20 @@ def systemd_props(h, unit, *props):
 
 def section_api(h, r):
     r.head('API')
-    want = ''
-    try:
-        for line in h.read(RELEASE_ENV).splitlines():
-            if line.startswith('API_IMAGE='):
-                want = line.split('=', 1)[1].strip().strip('"\'')
-    except OSError:
-        r.warn('release.env unreadable (run with sudo)')
-    rc, out = h.run(['docker', 'inspect', CONTAINER, '--format', INSPECT])
-    if rc != 0 or not out.strip():
-        r.warn('container %s not found (docker rc=%d)' % (CONTAINER, rc))
-    else:
+    for name in CONTAINERS:
+        rc, out = h.run(['docker', 'inspect', name, '--format', INSPECT])
+        if rc != 0 or not out.strip():
+            r.warn('container %s not found (docker rc=%d)' % (name, rc))
+            continue
         image, state, health, restarts, started = (out.strip().split('|') + [''] * 5)[:5]
-        r.line('release=%s container=%s state=%s health=%s restarts=%s started=%s' % (
-            tag(want) or '?', tag(image), state, health or '-', restarts, started[:16].replace('T', ' ') + 'Z'))
-        if want and image != want:
-            r.warn('running image %s differs from release.env %s' % (tag(image), tag(want)))
+        r.line('%s state=%s health=%s restarts=%s started=%s' % (
+            name, state, health or '-', restarts, started[:16].replace('T', ' ') + 'Z'))
         if state != 'running':
-            r.warn('api container state=%s' % state)
+            r.warn('%s state=%s' % (name, state))
         if health and health != 'healthy':
-            r.warn('api container health=%s' % health)
+            r.warn('%s health=%s' % (name, health))
         if restarts not in ('0', ''):
-            r.warn('api container restarted %s times' % restarts)
-    rc, out = h.run(['docker', 'images', 'adilbaga-api', '--format', '{{.Tag}}'])
-    if rc == 0:
-        tags = [t for t in out.split() if t]
-        r.line('images kept=%d' % len(tags))
+            r.warn('%s restarted %s times' % (name, restarts))
     for path in ('/health/live', '/health/ready'):
         status, _, ms = h.http(path)
         r.line('%s %s %dms' % (path, status if status is not None else 'error', ms))
@@ -279,14 +203,32 @@ def section_api(h, r):
             r.warn('published snapshot is %s old' % age(a))
 
 
-def section_units(h, r):
-    r.head('Services and timers')
-    for svc in SERVICES:
-        rc, out = h.run(['systemctl', 'is-active', svc])
-        state = out.strip() or 'unknown'
-        r.line('%s %s' % (svc, state))
-        if state != 'active':
-            r.warn('%s is %s' % (svc, state))
+def section_images(h, r):
+    r.head('Images')
+    rc, out = h.run(['docker', 'images', '--format', '{{.Repository}}:{{.Tag}}'])
+    loaded = set(out.split()) if rc == 0 else None
+    if loaded is None:
+        r.warn('docker images failed')
+    for name, path in IMAGE_ENVS.items():
+        want = ''
+        try:
+            for line in h.read(path).splitlines():
+                key, _, value = line.partition('=')
+                if key.strip() == IMAGE_KEYS[name]:
+                    want = value.strip().strip('"\'')
+        except OSError:
+            r.warn('%s image.env unreadable (run with sudo)' % name)
+            continue
+        if not want:
+            r.warn('%s image.env has no %s' % (name, IMAGE_KEYS[name]))
+            continue
+        r.line('%s image=%s' % (name, want))
+        if loaded is not None and want not in loaded:
+            r.warn('%s image %s is not loaded' % (name, want))
+
+
+def section_timers(h, r):
+    r.head('Timers')
     for name in TIMERS:
         t = systemd_props(h, name + '.timer', 'ActiveState', 'LastTriggerUSec', 'NextElapseUSecRealtime')
         s = systemd_props(h, name + '.service', 'ActiveState', 'Result', 'ExecMainStatus')
@@ -313,9 +255,8 @@ def read_runs(h):
             v = json.loads(h.read(RUNS_DIR + '/' + n))
         except (OSError, ValueError):
             continue
-        if isinstance(v, dict) and v.get('kind') in ('daily', 'weekly') and parse_time(v.get('startedAt')):
+        if isinstance(v, dict) and v.get('kind') == 'daily' and parse_time(v.get('startedAt')):
             runs.append(v)
-    # Newest first by start time: file names sort daily-* before weekly-* regardless of time.
     return sorted(runs, key=lambda v: parse_time(v['startedAt']), reverse=True)
 
 
@@ -323,7 +264,7 @@ def run_line(v):
     start, fin = parse_time(v.get('startedAt')), parse_time(v.get('finishedAt'))
     took = age(fin - start) if start and fin else '-'
     stores = v.get('stores') if isinstance(v.get('stores'), dict) else {}
-    parts = ['%s %s %s exit=%s' % (v.get('kind'), utc(start), v.get('status'), v.get('exitCode'))]
+    parts = ['daily %s %s exit=%s' % (utc(start), v.get('status'), v.get('exitCode'))]
     if 'published' in v:
         parts.append('published=%s' % str(v.get('published')).lower())
     parts.append('took=%s' % took)
@@ -340,51 +281,38 @@ def section_sync(h, r):
     runs = read_runs(h)
     if runs is None:
         r.warn('run files unreadable in %s' % RUNS_DIR)
+        return
+    for v in runs[:SHOWN_RUNS]:
+        r.line(run_line(v))
+    if not runs:
+        r.warn('no daily run file')
+        return
+    last = runs[0]
+    started = parse_time(last.get('startedAt'))
+    code = last.get('exitCode')
+    if last.get('status') == 'running':
+        if h.now() - started > RUN_STUCK:
+            r.warn('daily run started %s is still running after %s' % (utc(started), age(h.now() - started)))
+    elif code != 0:
+        r.warn('last daily exit=%s (%s)' % (code, SYNC_EXIT.get(code, 'failed')))
+    if h.now() - started > DAILY_MAX_AGE:
+        r.warn('no daily run for %s' % age(h.now() - started))
+
+
+def section_arbuz(h, r):
+    r.head('Arbuz')
+    stopped = h.mtime(ARBUZ_STOP) is not None
+    m = h.mtime(ARBUZ_FILE)
+    if m is None:
+        r.warn('arbuz.json not found')
     else:
-        for v in runs[:SHOWN_RUNS]:
-            r.line(run_line(v))
-        dailies = [v for v in runs if v.get('kind') == 'daily']
-        if not dailies:
-            r.warn('no daily run file')
-        else:
-            last = dailies[0]
-            started = parse_time(last.get('startedAt'))
-            code = last.get('exitCode')
-            if last.get('status') == 'running':
-                if h.now() - started > RUN_STUCK:
-                    r.warn('daily run started %s is still running after %s' % (utc(started), age(h.now() - started)))
-            elif code != 0:
-                r.warn('last daily exit=%s (%s)' % (code, SYNC_EXIT.get(code, 'failed')))
-            if h.now() - started > DAILY_MAX_AGE:
-                r.warn('no daily run for %s' % age(h.now() - started))
-    rc, out = h.run(['journalctl', '-u', 'aktau-sync.service', '--since', '-3d', '-o', 'cat', '--no-pager'], timeout=30)
-    # cmd/prune logs one retention_complete line (JSON or key=value) with kept_count/deleted_count.
-    kept = deleted = None
-    failed = False
-    if rc == 0:
-        for line in out.splitlines():
-            m = KEPT.search(line)
-            if 'retention_complete' in line and m:
-                kept = m.group(1)
-                d = DELETED.search(line)
-                deleted = d.group(1) if d else '?'
-                failed = 'failure' in line
-    if kept is None:
-        r.warn('no retention_complete line in the aktau-sync journal for 3 days')
-    elif failed:
-        r.warn('last snapshot retention failed (see journalctl -u aktau-sync)')
-    else:
-        r.line('snapshots kept=%s deleted_last=%s' % (kept, deleted))
-    try:
-        head, changed = h.checkout()
-    except CheckoutUnavailable as e:
-        r.warn('sync checkout %s: %s' % (SYNC_CHECKOUT, e))
-    else:
-        r.line('checkout=%s changed_files=%s' % (head, changed))
-        if changed:
-            r.warn('sync checkout has %s changed tracked files' % changed)
-    rc, out = h.run([GO_BIN, 'version'])
-    r.line('go=%s' % (out.split()[2] if rc == 0 and len(out.split()) > 2 else 'unavailable'))
+        a = h.now() - m
+        r.line('arbuz.json updated %s age=%s' % (utc(m), age(a)))
+        if a > ARBUZ_MAX_AGE:
+            r.warn('arbuz.json is %s old' % age(a))
+    r.line('access-stop=%s' % ('present' if stopped else 'absent'))
+    if stopped:
+        r.warn('arbuz access-stop mark is present: the scrape is stopped until the Owner removes it')
 
 
 def section_monitor(h, r):
@@ -406,7 +334,7 @@ def section_monitor(h, r):
         if last is None or h.now() - last / 1000 > MONITOR_MAX_AGE:
             r.warn('monitor has not run for %s' % ('ever' if last is None else age(h.now() - last / 1000)))
     # The monitor prints one JSON line per run; systemd adds Started/Finished lines around it.
-    rc, out = h.run(['journalctl', '-u', 'aktau-go-monitor.service', '-n', '20', '-o', 'cat', '--no-pager'])
+    rc, out = h.run(['journalctl', '-u', 'shymkent-monitor.service', '-n', '20', '-o', 'cat', '--no-pager'])
     lines = [l.strip() for l in out.splitlines() if l.strip().startswith('{')] if rc == 0 else []
     if lines:
         r.line('last output: ' + lines[-1][:200])
@@ -441,20 +369,15 @@ def section_host(h, r):
     if not seen:
         r.warn('df failed')
     if h.exists(REBOOT_FLAG):
-        try:
-            pkgs = sorted(set(h.read(REBOOT_FLAG + '.pkgs').split()))
-        except OSError:
-            pkgs = []
-        shown = ', '.join(pkgs[:6]) + (' +%d more' % (len(pkgs) - 6) if len(pkgs) > 6 else '')
-        r.warn('reboot required%s' % (' by ' + shown if pkgs else ''))
+        r.warn('reboot required')
 
 
-SECTIONS = (section_api, section_units, section_sync, section_monitor, section_host)
+SECTIONS = (section_api, section_images, section_timers, section_sync, section_arbuz, section_monitor, section_host)
 
 
 def build(h):
     r = Report()
-    r.line('ADILBAGA_STATUS host=%s at=%s' % (h.hostname(), utc(h.now())))
+    r.line('SHYMKENT_STATUS host=%s at=%s' % (h.hostname(), utc(h.now())))
     if h.euid() != 0:
         r.warn('not root: run with sudo, some sections will be incomplete')
     for section in SECTIONS:
@@ -475,7 +398,7 @@ def build(h):
 
 def main(argv, host=None):
     if argv:
-        print('usage: sudo python3 -I -B /usr/local/sbin/adilbaga-status', file=sys.stderr)
+        print('usage: sudo python3 -I -B /usr/local/sbin/shymkent-status', file=sys.stderr)
         return 2
     r = build(host or Host())
     print('\n'.join(r.lines))
