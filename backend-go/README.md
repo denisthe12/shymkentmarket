@@ -12,7 +12,7 @@
 
 ## Локальные проверки
 
-Go 1.27.4 закреплён в [go.mod](go.mod). Из корня worktree:
+Go 1.27.5 закреплён в [go.mod](go.mod). Из корня worktree:
 
 ```bash
 node scripts/ci/run-checks.mjs go
