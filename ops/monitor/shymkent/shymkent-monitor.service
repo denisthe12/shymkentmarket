@@ -23,6 +23,10 @@ Environment=MONITOR_STATE_DIR=/var/lib/shymkent/monitor/state
 Environment=SYNC_DATA_DIR=/var/lib/shymkent/sync
 # A fixed container name: a second run cannot start while one is alive, and a stuck run can be removed by name.
 ExecStartPre=-/usr/bin/docker rm -f shymkent-monitor-run
+# A missing token file or unloaded image would make `docker compose run` exit 1, which SuccessExitStatus=1 would hide:
+# check both first, so the unit fails visibly instead.
+ExecStartPre=/usr/bin/test -r /etc/shymkent/monitor/telegram.env
+ExecStartPre=/usr/bin/docker image inspect --format {{.Id}} ${MONITOR_IMAGE}
 ExecStart=/usr/bin/docker compose -f compose.monitor.yml run --rm --name shymkent-monitor-run monitor
 ExecStopPost=-/usr/bin/docker rm -f shymkent-monitor-run
 TimeoutStartSec=90s

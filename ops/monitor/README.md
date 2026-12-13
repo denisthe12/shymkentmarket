@@ -90,7 +90,7 @@ dictionary PR. The Arbuz line is ❌ if `access-stop` exists or the file is miss
 | --- | --- |
 | `/var/lib/shymkent/release/monitor` | `compose.monitor.yml` (from the release archive) |
 | `/etc/shymkent/monitor/image.env` | one line `MONITOR_IMAGE=shymkent-monitor:<tag>` (not secret) |
-| `/etc/shymkent/monitor/telegram.env` | `BOT_TOKEN`, `ADMIN_ID`; root, mode 0600; only compose reads it |
+| `/etc/shymkent/monitor/telegram.env` | exactly `BOT_TOKEN` and `ADMIN_ID` (compose passes the whole file to the container, so no other variables); root, mode 0600; units only test that it is readable |
 | `/var/lib/shymkent/monitor/state` | monitor state; owner UID 10002, mode 0700; never delete on rollback |
 | `/var/lib/shymkent/sync` | sync data; mounted read-only into the report container only |
 | `/etc/systemd/system/shymkent-{monitor,report}.{service,timer}` | the four units from this directory |
@@ -126,6 +126,8 @@ saved, copied with a SHA-256 and loaded; nothing is built on the server.
 5. Run the report by hand (`systemctl start shymkent-report.service`), read the message, then
    `sudo systemctl enable --now shymkent-report.timer`.
 6. Install `shymkent-status` and run it once (see the status README).
+
+**A stuck lock.** A run killed mid-flight (timeout, reboot) leaves `monitor.lock` in the state directory and the next runs end `BLOCKED` (exit 2, unit `failed`). After checking in the journal that no run is alive, remove `monitor.lock` there by hand; the state is intact.
 
 **Rollback:** `sudo systemctl disable --now shymkent-monitor.timer shymkent-report.timer`, then stop the
 services. Keep the state directory. A new image is a one-line edit of `image.env`; the units do not change.

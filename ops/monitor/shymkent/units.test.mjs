@@ -34,7 +34,8 @@ for (const [name, run, service, timeout] of [['monitor', 'shymkent-monitor-run',
     assert.equal(one(s, 'ExecStart'), `/usr/bin/docker compose -f compose.monitor.yml run --rm --name ${run} ${service}`);
     assert.deepEqual(s.EnvironmentFile, ['/etc/shymkent/monitor/image.env']);
     assert.deepEqual([...s.Environment].sort(), ['MONITOR_STATE_DIR=/var/lib/shymkent/monitor/state', 'SYNC_DATA_DIR=/var/lib/shymkent/sync']);
-    assert.deepEqual(s.ExecStartPre, [`-/usr/bin/docker rm -f ${run}`]);
+    assert.equal(s.ExecStartPre[0], `-/usr/bin/docker rm -f ${run}`);
+    assert.deepEqual(s.ExecStartPre.slice(1), ['/usr/bin/test -r /etc/shymkent/monitor/telegram.env', '/usr/bin/docker image inspect --format {{.Id}} ${MONITOR_IMAGE}']);
     assert.deepEqual(s.ExecStopPost, [`-/usr/bin/docker rm -f ${run}`]);
     assert.equal(one(s, 'TimeoutStartSec'), timeout);
     assert.ok(u.Unit.Requires.includes('docker.service'));
@@ -52,8 +53,8 @@ test('monitor exit 1 (incident reported) is success, exit 2 (BLOCKED) leaves the
   for (const hidden of ['RestartForceExitStatus', 'Restart']) for (const n of NAMES.filter(x => x.endsWith('.service'))) assert.equal(units[n].Service[hidden], undefined);
 });
 
-test('secrets are read by compose only: no unit names the Telegram env file', () => {
-  for (const n of NAMES) assert.ok(!/telegram\.env/.test(read(n).replace(/^#.*$/gm, '')), n);
+test('secrets are read by compose only: units only test that the Telegram env file is readable', () => {
+  for (const n of NAMES) assert.ok(!/telegram\.env/.test(read(n).replace(/^#.*$/gm, '').replace(/^ExecStartPre=\/usr\/bin\/test -r \/etc\/shymkent\/monitor\/telegram\.env$/gm, '')), n);
   for (const n of NAMES.filter(x => x.endsWith('.service'))) assert.ok(!(units[n].Service.EnvironmentFile ?? []).some(p => /telegram/.test(p)), n);
 });
 
