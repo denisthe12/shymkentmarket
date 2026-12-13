@@ -38,13 +38,13 @@ export function trimQueue(queue, limit = 10) {
   while (q.length > limit) q.splice(0, q[0].type === 'incident_recovered' ? 1 : 2);
   return q;
 }
+const ENDPOINTS = ['live','ready','categories','products','dashboard','site'];
 function healthy(v) {
-  const endpoints = ['live','ready','categories','products','dashboard'];
-  return v?.outcome === 'PASS' && v.requests === 5 && Array.isArray(v.records) && v.records.length === 5
-    && v.records.every((r, i) => r.endpoint === endpoints[i] && r.outcome === 'PASS' && r.schemaClass === 'valid' && r.statusClass === '2xx');
+  return v?.outcome === 'PASS' && v.requests === 6 && Array.isArray(v.records) && v.records.length === 6
+    && v.records.every((r, i) => r.endpoint === ENDPOINTS[i] && r.outcome === 'PASS' && r.schemaClass === 'valid'
+      && (r.statusClass === '2xx' || (r.endpoint === 'site' && r.statusClass === '3xx')));
 }
 // Journal-only failure detail. Every field is whitelisted so probe text never reaches the output.
-const ENDPOINTS = ['live','ready','categories','products','dashboard'];
 const PROBE_REASONS = ['transport','timeout','global_deadline','access_blocked','redirect','http_status',
   'content_type','body_limit','invalid_json','schema','partial_body','already_used'];
 const pick = (value, allowed) => allowed.includes(value) ? value : 'unknown';
@@ -101,12 +101,12 @@ export async function main(args, env = process.env, write = s => process.stdout.
   if (args.length !== 1 || args[0] !== '--run') { write(JSON.stringify(result('BLOCKED', 'arguments'))); return 2; }
   let notify;
   try {
-    if (env.AKTAU_MONITOR_DELIVERY === 'telegram') notify = createTelegramNotifier({ token: env.BOT_TOKEN, admin: env.ADMIN_ID });
-    else if (env.AKTAU_MONITOR_DELIVERY === undefined || env.AKTAU_MONITOR_DELIVERY === 'https') notify = createNotifier({ url: env.AKTAU_MONITOR_RECEIVER_URL, token: env.AKTAU_MONITOR_RECEIVER_TOKEN });
+    if (env.SHYMKENT_MONITOR_DELIVERY === 'telegram') notify = createTelegramNotifier({ token: env.BOT_TOKEN, admin: env.ADMIN_ID });
+    else if (env.SHYMKENT_MONITOR_DELIVERY === undefined || env.SHYMKENT_MONITOR_DELIVERY === 'https') notify = createNotifier({ url: env.SHYMKENT_MONITOR_RECEIVER_URL, token: env.SHYMKENT_MONITOR_RECEIVER_TOKEN });
     else throw Error('delivery_not_configured');
   }
   catch { write(JSON.stringify(result('BLOCKED', 'delivery_not_configured'))); return 2; }
-  const value = await runMonitor({ directory: env.AKTAU_MONITOR_STATE_DIR, notify, check: inject.check, now: inject.now });
+  const value = await runMonitor({ directory: env.SHYMKENT_MONITOR_STATE_DIR, notify, check: inject.check, now: inject.now });
   write(JSON.stringify(value)); return ['OK','RECOVERED'].includes(value.outcome) ? 0 : value.outcome === 'BLOCKED' ? 2 : 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main(process.argv.slice(2));

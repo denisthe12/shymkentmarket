@@ -25,8 +25,8 @@ const validEvent = event => event && ['incident_opened','incident_recovered'].in
 export function formatEventText(event) {
   const retry = event.attempts > 1 ? ` (повтор, попытка ${event.attempts})` : '';
   const iso = new Date(event.atUTC).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  return (event.type === 'incident_opened' ? 'ALERT — Aktau Market Go API' + retry + '\nСервис недоступен'
-    : 'RECOVERED — Aktau Market Go API' + retry + '\nРабота восстановлена') + '\nUTC ' + iso + ' · событие #' + event.id.slice(0, 4);
+  return (event.type === 'incident_opened' ? 'ALERT — Shymkent Market API' + retry + '\nСервис недоступен'
+    : 'RECOVERED — Shymkent Market API' + retry + '\nРабота восстановлена') + '\nUTC ' + iso + ' · событие #' + event.id.slice(0, 4);
 }
 export function createTelegramSender(config, { request = https.request, timeoutMs = 10000 } = {}) {
   const { token, admin } = validateTelegramConfig(config);
