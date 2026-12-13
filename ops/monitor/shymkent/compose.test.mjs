@@ -43,8 +43,8 @@ test('monitor and report services are hardened, bounded, one-shot and unpublishe
     assert.equal(Number(svc.cpus), 0.5, name);
     assert.equal(Number(svc.pids_limit), 64, name);
     assert.ok(svc.tmpfs.some(t => t.startsWith('/tmp')), name);
-    assert.equal(svc.env_file.length, 1, name);
-    assert.equal(svc.env_file[0].path.replaceAll('\\', '/').split('/').pop(), 'telegram.env', name);
+    // Some Compose versions drop env_file from the rendered config with --no-env-resolution: check it only when present.
+    if (svc.env_file) assert.deepEqual(svc.env_file.map(e => e.path.replaceAll('\\', '/').split('/').pop()), ['telegram.env'], name);
     assert.equal(svc.logging.driver, 'json-file', name);
     assert.equal(svc.logging.options['max-size'], '10m', name);
     assert.equal(svc.logging.options['max-file'], '3', name);
@@ -74,6 +74,8 @@ test('compose refuses to render without required variables', { skip: !hasDocker 
 test('both services read only the server-side Telegram env file', () => {
   const text = readFileSync(composeSource, 'utf8');
   assert.equal(text.split(SERVER_ENV).length - 1, 1, 'the anchor defines it once for both services');
+  assert.match(text, /x-common: &common[\s\S]*?env_file:\n\s+- \/etc\/shymkent\/monitor\/telegram\.env\n/);
+  assert.equal(text.split('<<: *common').length - 1, 2, 'monitor and report both inherit it');
 });
 
 test('compose file carries no secret values', () => {
