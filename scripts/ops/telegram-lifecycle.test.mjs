@@ -8,7 +8,6 @@ import https from 'node:https';
 import { once } from 'node:events';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { main } from './monitor-go-production.mjs';
-import { renderUnits } from './render-monitor-units.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const env = { PATH: path.dirname(process.execPath)+':'+process.env.PATH, HOME: process.env.HOME };
@@ -106,17 +105,4 @@ test('v1 latched state upgrades and is resent',{timeout:15000},async t=>{
   const receipts=f.receipts();assert.deepEqual(receipts.map(x=>x.type),['ALERT','RECOVERED']);
   assert.match(lines(receipts[0])[0],/\(повтор, попытка 2\)$/);assert.equal(eventTag(receipts[0]),'aaaa');
   assert.doesNotMatch(lines(receipts[1])[0],/повтор/);
-});
-test('Telegram env selection is explicit and all four inactive templates pass systemd verification',t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'shymkent-telegram-units-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-  const units=path.join(dir,'etc/systemd/system');fs.mkdirSync(units,{recursive:true});fs.mkdirSync(path.join(dir,'usr/bin'),{recursive:true});
-  fs.copyFileSync(process.execPath,path.join(dir,'usr/bin/node'));fs.chmodSync(path.join(dir,'usr/bin/node'),0o555);
-  for(const name of ['basic','sysinit','shutdown','network-online','timers'])fs.writeFileSync(path.join(units,name+'.target'),'[Unit]\nDescription=Fixture target\nDefaultDependencies=no\n');
-  const p={user:'monitor-fixture',node:'/usr/bin/node',source:'/opt/aktau-monitor/releases/'+'a'.repeat(40)};
-  for(const delivery of ['https','telegram']){
-    const rendered=renderUnits({...p,delivery});assert.match(rendered['shymkent-go-monitor.service'],new RegExp('EnvironmentFile=/etc/aktau-monitor/'+(delivery==='telegram'?'telegram':'receiver')+'\\.env'));
-    for(const [name,value]of Object.entries(rendered))fs.writeFileSync(path.join(units,name),value);
-    execFileSync('systemd-analyze',['verify','--root='+dir,'--man=no','shymkent-go-monitor.service','shymkent-go-monitor.timer','shymkent-sync-report.service','shymkent-sync-report.timer'],{env,stdio:['ignore','pipe','pipe'],timeout:10000});
-  }
-  assert.throws(()=>renderUnits({...p,delivery:'../../secret'}));
 });

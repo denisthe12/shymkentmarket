@@ -10,7 +10,6 @@ import { spawn, spawnSync, execFileSync, execFile } from 'node:child_process';
 import { mandatory } from '../deploy/auto-gate.mjs';
 import { runMonitor, createNotifier } from './monitor-go-production.mjs';
 import { createVerifier } from './verify-go-production.mjs';
-import { renderUnits, writeUnits, main as renderMain } from './render-monitor-units.mjs';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const cleanEnv = { PATH: path.dirname(process.execPath) + ':' + process.env.PATH, HOME: process.env.HOME };
@@ -34,6 +33,8 @@ test('actual ops CI subprocess propagates broken suite failure (isolated miniatu
   for (const file of ['run-checks.mjs', 'common.mjs']) fs.copyFileSync(path.join(root, 'scripts/ci', file), path.join(dir, 'scripts/ci', file));
   const names = ['verify-go-production.test.mjs','monitor-go-production.test.mjs','check-go-release.test.mjs','monitor-lifecycle.test.mjs','telegram-notifier.test.mjs','telegram-lifecycle.test.mjs','prepare-recovery-operator.test.mjs','daily-sync.test.mjs'];
   for (const name of names) fs.writeFileSync(path.join(dir, 'scripts/ops', name), "import {test} from 'node:test'; test('synthetic positive',()=>{});\n");
+  fs.mkdirSync(path.join(dir, 'ops/monitor/shymkent'), { recursive: true });
+  for (const name of ['units.test.mjs', 'compose.test.mjs', 'image.test.mjs']) fs.writeFileSync(path.join(dir, 'ops/monitor/shymkent', name), "import {test} from 'node:test'; test('synthetic positive',()=>{});\n");
   const invoke = () => spawnSync(process.execPath, [path.join(dir, 'scripts/ci/run-checks.mjs'), 'ops'], { cwd: dir, env: cleanEnv, encoding: 'utf8', timeout: 20000, maxBuffer: 65536 });
   assert.equal(invoke().status, 0, 'positive control must execute the ops branch');
   fs.writeFileSync(path.join(dir, 'scripts/ops/monitor-go-production.test.mjs'), "import {test} from 'node:test'; import assert from 'node:assert/strict'; test('synthetic negative',()=>assert.fail('EXPECTED_FIXTURE_FAILURE'));\n");
@@ -205,50 +206,4 @@ test('SIGTERM after durable receiver acceptance retains crash lock; next process
   assert.ok(fs.existsSync(path.join(f.state, 'monitor.lock'))); assert.equal(f.receipts().length, 1);
   const head = JSON.parse(fs.readFileSync(path.join(f.state, 'state.json'))).queue[0]; assert.equal(head.attempts, 1);
   const gets = f.gets, posts = f.posts; assert.equal((await f.run()).outcome, 'BLOCKED'); assert.equal(f.gets, gets); assert.equal(f.posts, posts);
-});
-
-test('inactive units render privately and systemd-analyze verifies expanded syntax, no installation', t => {
-  const dir = owned(t, 'shymkent-monitor-units-');
-  const parameters = { user: 'monitor-fixture', node: '/usr/bin/node', source: '/opt/aktau-monitor/releases/' + 'a'.repeat(40) };
-  writeUnits(dir, parameters);
-  const service = fs.readFileSync(path.join(dir, 'shymkent-go-monitor.service'), 'utf8'), timer = fs.readFileSync(path.join(dir, 'shymkent-go-monitor.timer'), 'utf8');
-  assert.match(service, /^User=monitor-fixture$/m); assert.match(service, /^TimeoutStartSec=90s$/m);
-  assert.match(service, /^ExecStart=\S+ --network-family-autoselection-attempt-timeout=2000 \S+monitor-go-production\.mjs --run$/m);
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['shymkent-go-monitor.service','shymkent-go-monitor.timer','shymkent-sync-report.service','shymkent-sync-report.timer']);
-  const report = fs.readFileSync(path.join(dir, 'shymkent-sync-report.service'), 'utf8'), reportTimer = fs.readFileSync(path.join(dir, 'shymkent-sync-report.timer'), 'utf8');
-  assert.match(report, /^ExecStart=\S+ --network-family-autoselection-attempt-timeout=2000 \S+sync-report\.mjs --run$/m); assert.match(report, /^User=monitor-fixture$/m);
-  assert.ok(!/ReadWritePaths|SuccessExitStatus/.test(report)); assert.ok(!/@[A-Z_]+@/.test(report));
-  assert.match(reportTimer, /^OnCalendar=\*-\*-\* 13:30:00 UTC$/m); assert.match(reportTimer, /^Persistent=true$/m); assert.match(reportTimer, /^Unit=aktau-sync-report\.service$/m);
-  assert.match(service, /^KillMode=control-group$/m); assert.match(service, /^NoNewPrivileges=yes$/m);
-  assert.match(service, /^ProtectSystem=strict$/m); assert.match(service, /^Restart=no$/m);
-  assert.match(timer, /^Persistent=false$/m); assert.match(timer, /^OnUnitInactiveSec=5min$/m);
-  assert.ok(!/\/[a-z]*\/?sh |sudo |curl |systemctl |enable/.test(service));
-  assert.ok(!/@[A-Z_]+@/.test(service));
-  for (const name of fs.readdirSync(dir)) assert.equal(fs.statSync(path.join(dir, name)).mode & 0o777, 0o600);
-  // A synthetic filesystem avoids assuming /usr/bin/node exists on NVM-only
-  // WSL, or reading real host env/service files. No chroot/service is started.
-  const virtual = path.join(dir, 'root'), units = path.join(virtual, 'etc/systemd/system');
-  fs.mkdirSync(units, { recursive: true }); fs.mkdirSync(path.join(virtual, 'usr/bin'), { recursive: true });
-  fs.copyFileSync(process.execPath, path.join(virtual, 'usr/bin/node')); fs.chmodSync(path.join(virtual, 'usr/bin/node'), 0o555);
-  for (const [name, text] of Object.entries(renderUnits(parameters))) fs.writeFileSync(path.join(units, name), text);
-  for (const name of ['basic','sysinit','shutdown','network-online','timers']) fs.writeFileSync(path.join(units, name + '.target'), '[Unit]\nDescription=Synthetic local verification target\nDefaultDependencies=no\n');
-  execFileSync('systemd-analyze', ['verify','--root=' + virtual,'--man=no','shymkent-go-monitor.service','shymkent-go-monitor.timer','shymkent-sync-report.service','shymkent-sync-report.timer'],
-    { env: cleanEnv, timeout: 10000, maxBuffer: 16384, stdio: ['ignore','pipe','pipe'] });
-  // This validates syntax/dependencies, not actual sandbox/user provisioning.
-  assert.throws(() => writeUnits(dir, parameters));
-});
-for (const change of [
-  { user: 'root' }, { user: 'operator\nUser=root' }, { user: 'operator;command' },
-  { node: '/home/operator/node' }, { node: '/usr/bin/node%u/node' }, { node: '/usr/bin/../bin/node' },
-  { source: '/opt/aktau-monitor/releases/' + 'a'.repeat(39) }, { source: '/opt/aktau-monitor/releases/' + 'a'.repeat(40) + '\nExecStart=unsafe' },
-]) test('unit renderer rejects unsafe parameter ' + Object.keys(change)[0], () => {
-  assert.throws(() => renderUnits({ user: 'nobody', node: '/usr/bin/node', source: '/opt/aktau-monitor/releases/' + 'a'.repeat(40), ...change }));
-});
-test('renderer refuses symlink/nonprivate output and default remains write-free', t => {
-  const dir = owned(t, 'shymkent-monitor-units-'), link = dir + '-link';
-  const p = { user: 'nobody', node: '/usr/bin/node', source: '/opt/aktau-monitor/releases/' + 'a'.repeat(40) };
-  fs.symlinkSync(dir, link); t.after(() => fs.unlinkSync(link)); assert.throws(() => writeUnits(link, p));
-  fs.chmodSync(dir, 0o755); assert.throws(() => writeUnits(dir, p));
-  let output; assert.equal(renderMain([], s => { output = s }), 0); assert.equal(JSON.parse(output).installed, false);
-  assert.deepEqual(fs.readdirSync(dir), []);
 });

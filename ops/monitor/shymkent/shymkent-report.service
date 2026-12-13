@@ -1,0 +1,27 @@
+# Shymkent Market daily report (one message)
+# Installed by hand on the VPS: /etc/systemd/system/shymkent-report.service
+# Never enabled on its own: only shymkent-report.timer is enabled, with the explicit approval of the Owner.
+#
+# Needs /etc/shymkent/monitor/image.env with one non-secret line naming the loaded image:
+#   MONITOR_IMAGE=shymkent-monitor:<tag>
+# The bot token is read by docker compose from a root-owned env_file; no unit names it.
+# Any non-zero exit (delivery failed after retries, missing config) leaves the unit failed on purpose.
+[Unit]
+Description=Shymkent Market daily report (one message)
+Documentation=https://github.com/denisthe12/shymkentmarket/blob/main/ops/monitor/README.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+# No Condition*= lines on purpose: a missing file must fail the run visibly, not skip it silently.
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/shymkent/release/monitor
+EnvironmentFile=/etc/shymkent/monitor/image.env
+Environment=MONITOR_STATE_DIR=/var/lib/shymkent/monitor/state
+Environment=SYNC_DATA_DIR=/var/lib/shymkent/sync
+# A fixed container name: a second run cannot start while one is alive, and a stuck run can be removed by name.
+ExecStartPre=-/usr/bin/docker rm -f shymkent-report-run
+ExecStart=/usr/bin/docker compose -f compose.monitor.yml run --rm --name shymkent-report-run report
+ExecStopPost=-/usr/bin/docker rm -f shymkent-report-run
+TimeoutStartSec=150s
