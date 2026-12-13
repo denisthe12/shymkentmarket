@@ -1,0 +1,8 @@
+# Positive allowlist for the build context of ops/monitor/shymkent/Dockerfile (built from the repository root):
+# only the five monitor modules enter it, so git-ignored local files (logs, traces, .env) never can.
+*
+!scripts/ops/verify-go-production.mjs
+!scripts/ops/monitor-go-production.mjs
+!scripts/ops/monitor-state.mjs
+!scripts/ops/telegram-notifier.mjs
+!scripts/ops/sync-report.mjs
