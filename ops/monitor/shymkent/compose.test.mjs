@@ -1,11 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
 
 const dir = import.meta.dirname;
-const compose = resolve(dir, 'compose.monitor.yml');
+const composeSource = resolve(dir, 'compose.monitor.yml');
+const SERVER_ENV = '/etc/shymkent/monitor/telegram.env';
+// Compose refuses to render when an env_file is missing, and the real one exists only on the server.
+// The test renders a copy whose env_file points at an empty temp file; the original path is asserted on the text.
+const work = mkdtempSync(join(tmpdir(), 'shymkent-monitor-compose-'));
+process.on('exit', () => rmSync(work, { recursive: true, force: true }));
+const fakeEnv = join(work, 'telegram.env');
+writeFileSync(fakeEnv, '');
+const compose = join(work, 'compose.monitor.yml');
+writeFileSync(compose, readFileSync(composeSource, 'utf8').replace(SERVER_ENV, fakeEnv.replaceAll('\\', '/')));
 const hasDocker = spawnSync('docker', ['compose', 'version'], { stdio: 'ignore' }).status === 0;
 const base = { MONITOR_IMAGE: 'shymkent-monitor:test', MONITOR_STATE_DIR: '/var/lib/shymkent/monitor/state', SYNC_DATA_DIR: '/var/lib/shymkent/sync' };
 // --no-env-resolution: the env file lives on the server, it does not exist where the test runs
@@ -33,8 +43,8 @@ test('monitor and report services are hardened, bounded, one-shot and unpublishe
     assert.equal(Number(svc.cpus), 0.5, name);
     assert.equal(Number(svc.pids_limit), 64, name);
     assert.ok(svc.tmpfs.some(t => t.startsWith('/tmp')), name);
-    // a Windows host rewrites the absolute path with a drive prefix; the tail is what matters
-    assert.deepEqual(svc.env_file.map(e => e.path.replaceAll('\\', '/').replace(/^.*?(?=\/etc\/)/, '')), ['/etc/shymkent/monitor/telegram.env'], name);
+    assert.equal(svc.env_file.length, 1, name);
+    assert.equal(svc.env_file[0].path.replaceAll('\\', '/').split('/').pop(), 'telegram.env', name);
     assert.equal(svc.logging.driver, 'json-file', name);
     assert.equal(svc.logging.options['max-size'], '10m', name);
     assert.equal(svc.logging.options['max-file'], '3', name);
@@ -61,7 +71,12 @@ test('compose refuses to render without required variables', { skip: !hasDocker 
   }
 });
 
+test('both services read only the server-side Telegram env file', () => {
+  const text = readFileSync(composeSource, 'utf8');
+  assert.equal(text.split(SERVER_ENV).length - 1, 1, 'the anchor defines it once for both services');
+});
+
 test('compose file carries no secret values', () => {
-  const text = readFileSync(compose, 'utf8');
+  const text = readFileSync(composeSource, 'utf8');
   assert.ok(!/BOT_TOKEN\s*[:=]|ADMIN_ID\s*[:=]|\d{6,}:[A-Za-z0-9_-]{20,}/.test(text));
 });
