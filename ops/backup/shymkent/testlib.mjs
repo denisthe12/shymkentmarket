@@ -69,6 +69,12 @@ fi
 exec /usr/bin/date "$@"
 `;
 
+// Lets a test break the deletion of local dumps only.
+const RM_STUB = `#!/usr/bin/env bash
+[[ "\${TEST_ROTATE_FAIL:-}" != 1 || "$*" != *.dump.gpg* ]] || exit 1
+exec /usr/bin/rm "$@"
+`;
+
 export function fixture() {
   const temp = mkdtempSync(join(tmpdir(), 'shymkent-offsite-'));
   const dir = (path, mode) => { mkdirSync(path, { recursive: true, mode }); chmodSync(path, mode); return path; };
@@ -84,6 +90,7 @@ export function fixture() {
   const backup = file(join(bin, 'backup.sh'), BACKUP_STUB, 0o700);
   file(join(bin, 'docker'), DOCKER_STUB, 0o700);
   file(join(bin, 'date'), DATE_STUB, 0o700);
+  file(join(bin, 'rm'), RM_STUB, 0o700);
   const env = {
     PATH: `${bin}${delimiter}${process.env.PATH}`,
     BACKUP_SCRIPT: backup, PG_CONTAINER: 'synthetic-pg', BACKUP_GPG_HOME: join(temp, 'gpg'),

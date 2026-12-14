@@ -4,7 +4,9 @@
 # 1. The installed ops/postgres/vps/backup.sh writes an encrypted pair (.dump.gpg + .json) to BACKUP_AUTO_DIR.
 # 2. The pair goes to daily/ in B2, and to weekly/ and monthly/ when the current ISO week or month has no
 #    complete copy there yet. Upload runs in a pinned rclone container that sees the dumps read-only.
-# 3. status.json in BACKUP_STATE_DIR records the outcome for the daily report and shymkent-status.
+# 3. Only when every upload succeeded: local pairs beyond the 7 newest are removed from BACKUP_AUTO_DIR.
+# 4. status.json in BACKUP_STATE_DIR records the outcome for the daily report and shymkent-status. It keeps
+#    the names uploaded to each layer; one that B2 no longer lists before its retention ends counts as missing.
 #
 # This script never deletes, moves or overwrites anything in B2: old copies expire by the bucket's own
 # lifecycle rules. The B2 key reaches only the rclone container, through --env-file.
@@ -48,6 +50,8 @@ import sys
 import tempfile
 
 LAYERS = ("daily", "weekly", "monthly")
+# The days the bucket's lifecycle rules keep a copy of each layer visible (README.md).
+RETENTION_DAYS = {"daily": 14, "weekly": 56, "monthly": 365}
 NAME = re.compile(r"shymkent-(\d{8}T\d{6}Z)-[0-9a-f]{8}\.dump\.gpg\Z")
 
 
@@ -86,7 +90,15 @@ def load(state):
             status.update({key: old[key] for key in status if key in old})
     except (OSError, ValueError, AttributeError):
         pass
+    ledger = status["ledger"] if isinstance(status["ledger"], dict) else {}
+    status["ledger"] = {layer: [n for n in ledger.get(layer) or [] if isinstance(n, str) and NAME.match(n)]
+                        for layer in LAYERS}
     return status
+
+
+def record(status, name, uploaded):
+    for layer in uploaded:
+        status["ledger"][layer] = sorted(set(status["ledger"][layer]) | {name})
 
 
 def save(state, status):
@@ -106,18 +118,28 @@ def save(state, status):
             os.unlink(temp)
 
 
-def success(state, work, now, name, size):
+def success(state, work, now, name, size, *uploaded):
     status = load(state)
+    record(status, name, uploaded)
     listed = {layer: listing(work, layer) for layer in LAYERS}
     counts = {layer: sum(1 for n in listed[layer] if NAME.match(n)) for layer in LAYERS}
-    status.update({"lastSuccessAt": now, "lastFile": name, "lastBytes": int(size),
+    # B2 hides expired copies on its own schedule, so the last day of a copy's retention is not checked.
+    moment_now = dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ")
+    missing = 0
+    for layer in LAYERS:
+        age_limit = dt.timedelta(days=RETENTION_DAYS[layer] - 1)
+        status["ledger"][layer] = [n for n in status["ledger"][layer] if moment_now - moment(n) < age_limit]
+        missing += sum(1 for n in status["ledger"][layer]
+                       if n not in listed[layer] or n + ".json" not in listed[layer])
+    status.update({"missing": missing, "lastSuccessAt": now, "lastFile": name, "lastBytes": int(size),
                    "lastFailureAt": None, "lastFailure": None, "counts": counts})
     save(state, status)
     print("counts=%d/%d/%d missing=%d" % (*(counts[layer] for layer in LAYERS), status["missing"]))
 
 
-def failure(state, now, reason):
+def failure(state, now, reason, name="", *uploaded):
     status = load(state)
+    record(status, name, uploaded)
     status.update({"lastFailureAt": now, "lastFailure": reason})
     save(state, status)
 
@@ -128,9 +150,12 @@ PY
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+dump=''
+uploaded=()
+
 fail() {
   printf 'offsite_backup:FAIL %s\n' "$1" >&2
-  state_tool failure "$BACKUP_STATE_DIR" "$(now)" "$1" || printf 'offsite_backup:FAIL state\n' >&2
+  state_tool failure "$BACKUP_STATE_DIR" "$(now)" "$1" "$dump" "${uploaded[@]}" || printf 'offsite_backup:FAIL state\n' >&2
   exit 1
 }
 
@@ -148,6 +173,19 @@ list_layers() {
   done
 }
 
+# Keeps the 7 newest pairs. Only names that backup.sh produces are ever considered.
+rotate() {
+  local file name pairs=()
+  for file in "$BACKUP_AUTO_DIR"/shymkent-*.dump.gpg; do
+    name="${file##*/}"
+    [[ "$name" =~ ^shymkent-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\.dump\.gpg$ ]] && pairs+=("$name")
+  done
+  local i
+  for (( i = 0; i < ${#pairs[@]} - 7; i++ )); do
+    rm -f -- "$BACKUP_AUTO_DIR/${pairs[i]}" "$BACKUP_AUTO_DIR/${pairs[i]}.json" || return 1
+  done
+}
+
 output="$(BACKUP_OUTPUT_DIR="$BACKUP_AUTO_DIR" bash -- "$BACKUP_SCRIPT")" || fail dump
 [[ "$output" =~ backup:PASS\ (shymkent-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\.dump\.gpg) ]] || fail dump
 dump="${BASH_REMATCH[1]}"
@@ -159,9 +197,11 @@ for layer in $targets; do
   for file in "$dump" "$dump.json"; do
     rclone copyto "/backups/$file" "b2:$B2_BUCKET/$layer/$file" > /dev/null || fail upload
   done
+  uploaded+=("$layer")
 done
 list_layers || fail list
+rotate || fail rotate
 
-summary="$(state_tool success "$BACKUP_STATE_DIR" "$work" "$(now)" "$dump" "$(stat -c %s -- "$BACKUP_AUTO_DIR/$dump")")" \
+summary="$(state_tool success "$BACKUP_STATE_DIR" "$work" "$(now)" "$dump" "$(stat -c %s -- "$BACKUP_AUTO_DIR/$dump")" "${uploaded[@]}")" \
   || { printf 'offsite_backup:FAIL state\n' >&2; exit 1; }
 printf 'offsite_backup:PASS %s %s\n' "$dump" "$summary"
