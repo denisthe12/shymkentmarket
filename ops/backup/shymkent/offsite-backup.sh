@@ -161,7 +161,7 @@ fail() {
 
 # The error output of rclone and docker is dropped: it can quote the configuration, which holds the key.
 rclone() {
-  docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=16m \
+  docker run --rm --pull never --read-only --cap-drop ALL --security-opt no-new-privileges:true --tmpfs /tmp:size=16m \
     -e HOME=/tmp -e RCLONE_CONFIG=/tmp/none.conf --env-file "$B2_ENV_FILE" -v "$BACKUP_AUTO_DIR:/backups:ro" \
     "$RCLONE_IMAGE" -q --retries 3 --low-level-retries 10 --stats 0 "$@" 2>/dev/null
 }

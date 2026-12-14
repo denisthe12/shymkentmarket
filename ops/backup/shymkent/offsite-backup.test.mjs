@@ -62,7 +62,7 @@ withFixture('first run uploads the pair to daily/, weekly/ and monthly/ and writ
   for (const line of f.logText().trim().split('\n')) {
     assert.ok(line.includes(`-v ${f.auto}:/backups:ro `), line);
     assert.ok(line.includes(`--env-file ${f.b2Env} `), line);
-    for (const flag of ['--rm', '--read-only', '--cap-drop ALL', '--security-opt no-new-privileges:true']) assert.ok(line.includes(`${flag} `), line);
+    for (const flag of ['--rm', '--pull never', '--read-only', '--cap-drop ALL', '--security-opt no-new-privileges:true']) assert.ok(line.includes(`${flag} `), line);
   }
 });
 
