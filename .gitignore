@@ -46,3 +46,7 @@ data/sync-full/
 # A/B прогоны задачи 4.1 (Dana fast scrape)
 data/sources-ab/
 data/sync-ab/
+
+# Database dumps, encrypted or not, never belong in this public repository.
+*.dump.gpg
+*.dump.gpg.json

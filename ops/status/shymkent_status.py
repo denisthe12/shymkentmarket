@@ -5,9 +5,10 @@ Run as root:  sudo python3 -I -B /usr/local/sbin/shymkent-status
 
 Reads only: docker inspect/images, the image.env files (image tags, not secret), systemd unit
 properties, sync run files, the mtime of sources/arbuz.json and arbuz/access-stop, the monitor
-state file, the last journal lines of shymkent-monitor, GET http://127.0.0.1:18080/health/live,
-/health/ready and /api/dashboard (snapshotAt only), df and /proc.
-Never opens telegram.env, sync.env or anything under /etc/shymkent/secrets; changes nothing.
+state file, the offsite backup's status.json and backup.env (image tag only), the last journal lines
+of shymkent-monitor, GET http://127.0.0.1:18080/health/live, /health/ready and /api/dashboard
+(snapshotAt only), df and /proc.
+Never opens telegram.env, sync.env, b2.env or anything under /etc/shymkent/secrets; changes nothing.
 Lines starting with "! " are warnings. Last line: RESULT=OK or RESULT=WARN n=<count>.
 Exit 0 on OK, 1 on WARN, 2 on usage. Python stdlib only.
 """
@@ -25,24 +26,26 @@ import urllib.request
 API = 'http://127.0.0.1:18080'
 CONTAINERS = ('shymkent-app-api-1', 'shymkent-app-frontend-1', 'shymkent-postgres')
 IMAGE_ENVS = {'sync': '/etc/shymkent/sync/image.env', 'arbuz': '/etc/shymkent/sync/arbuz-image.env',
-              'monitor': '/etc/shymkent/monitor/image.env'}
-IMAGE_KEYS = {'sync': 'SYNC_IMAGE', 'arbuz': 'ARBUZ_IMAGE', 'monitor': 'MONITOR_IMAGE'}
-TIMERS = ('shymkent-sync', 'shymkent-arbuz', 'shymkent-monitor', 'shymkent-report')
+              'monitor': '/etc/shymkent/monitor/image.env', 'rclone': '/etc/shymkent/backup/backup.env'}
+IMAGE_KEYS = {'sync': 'SYNC_IMAGE', 'arbuz': 'ARBUZ_IMAGE', 'monitor': 'MONITOR_IMAGE', 'rclone': 'RCLONE_IMAGE'}
+TIMERS = ('shymkent-sync', 'shymkent-arbuz', 'shymkent-backup', 'shymkent-monitor', 'shymkent-report')
 RUNS_DIR = '/var/lib/shymkent/sync/runs'
 ARBUZ_FILE = '/var/lib/shymkent/sync/sources/arbuz.json'
 ARBUZ_STOP = '/var/lib/shymkent/sync/arbuz/access-stop'
 MONITOR_STATE = '/var/lib/shymkent/monitor/state/state.json'
+BACKUP_STATUS = '/var/lib/shymkent/backup/state/status.json'
 REBOOT_FLAG = '/var/run/reboot-required'
 RUN_NAME = re.compile(r'^daily-\d{8}T\d{6}Z\.json$')
 INSPECT = ('{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}'
            '|{{.RestartCount}}|{{.State.StartedAt}}')
 # Files this tool must never open, whatever a section asks for.
-FORBIDDEN = ('telegram.env', 'sync.env', '/etc/shymkent/secrets')
+FORBIDDEN = ('telegram.env', 'sync.env', 'b2.env', '/etc/shymkent/secrets')
 
 SNAPSHOT_MAX_AGE = 19 * 3600   # sync at 04:00 and 10:00 UTC: the longest gap (10:00 -> 04:00) is 18 h
 DAILY_MAX_AGE = 19 * 3600
 ARBUZ_MAX_AGE = 26 * 3600      # the scrape runs daily at 02:00 UTC
 RUN_STUCK = 25 * 60
+BACKUP_MAX_AGE = 26 * 3600     # the offsite backup runs daily at 03:30 UTC
 MONITOR_MAX_AGE = 15 * 60      # timer every 5 min
 DISK_WARN_PCT = 85
 SHOWN_RUNS = 4
@@ -315,6 +318,36 @@ def section_arbuz(h, r):
         r.warn('arbuz access-stop mark is present: the scrape is stopped until the Owner removes it')
 
 
+def section_backup(h, r):
+    r.head('Backup')
+    try:
+        s = json.loads(h.read(BACKUP_STATUS))
+        if s['version'] != 1:
+            raise ValueError
+        success, failed, missing = s['lastSuccessAt'], s['lastFailureAt'], s['missing']
+        counts = '/'.join('%d' % s['counts'][layer] for layer in ('daily', 'weekly', 'monthly'))
+        done, broke = parse_time(success), parse_time(failed)
+        if (success is not None and done is None) or (failed is not None and broke is None) or not isinstance(missing, int):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        r.warn('backup status unreadable (%s)' % BACKUP_STATUS)
+        return
+    when = '-' if done is None else '%s (%s ago)' % (utc(done), age(h.now() - done))
+    r.line('last=%s file=%s counts=%s missing=%d' % (when, s.get('lastFile') or '-', counts, missing))
+    newer = broke is not None and (done is None or broke > done)
+    if missing > 0:
+        r.warn('backup: %d copies missing in B2' % missing)
+    if newer:
+        r.warn('backup failed: %s' % s.get('lastFailure'))
+    if done is None:
+        if not newer:
+            r.warn('backup has never succeeded')
+    elif h.now() - done > BACKUP_MAX_AGE:
+        r.warn('backup has not succeeded for %s' % age(h.now() - done))
+    elif done > h.now():
+        r.warn('backup success time is in the future (%s)' % utc(done))
+
+
 def section_monitor(h, r):
     r.head('Monitor')
     try:
@@ -372,7 +405,8 @@ def section_host(h, r):
         r.warn('reboot required')
 
 
-SECTIONS = (section_api, section_images, section_timers, section_sync, section_arbuz, section_monitor, section_host)
+SECTIONS = (section_api, section_images, section_timers, section_sync, section_arbuz, section_backup,
+            section_monitor, section_host)
 
 
 def build(h):

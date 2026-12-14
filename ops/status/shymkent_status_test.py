@@ -8,9 +8,18 @@ import shymkent_status as s
 
 NOW = s.parse_time('2026-12-13T11:00:00Z')
 IMG = {'sync': 'shymkent-sync:20261209-5c1eef1175f6', 'arbuz': 'shymkent-arbuz:20261210-aa11bb22cc33',
-       'monitor': 'shymkent-monitor:20261213-0123456789ab'}
-KEYS = {'sync': 'SYNC_IMAGE', 'arbuz': 'ARBUZ_IMAGE', 'monitor': 'MONITOR_IMAGE'}
-SECRET_FRAGMENTS = ('telegram.env', 'sync.env', '/etc/shymkent/secrets')
+       'monitor': 'shymkent-monitor:20261213-0123456789ab', 'rclone': 'shymkent-rclone:1.0.0'}
+KEYS = {'sync': 'SYNC_IMAGE', 'arbuz': 'ARBUZ_IMAGE', 'monitor': 'MONITOR_IMAGE', 'rclone': 'RCLONE_IMAGE'}
+SECRET_FRAGMENTS = ('telegram.env', 'sync.env', 'b2.env', '/etc/shymkent/secrets')
+BACKUP_NAME = 'shymkent-20261213T033000Z-0000000a.dump.gpg'
+
+
+def backup_status(**over):
+    status = {'version': 1, 'lastSuccessAt': '2026-12-13T03:30:00Z', 'lastFile': BACKUP_NAME, 'lastBytes': 22000000,
+              'lastFailureAt': None, 'lastFailure': None, 'counts': {'daily': 14, 'weekly': 8, 'monthly': 12},
+              'missing': 0, 'ledger': {'daily': [], 'weekly': [], 'monthly': []}}
+    status.update(over)
+    return json.dumps(status)
 
 
 def run_file(start, exit_code=0, status='finished', kind='daily'):
@@ -35,6 +44,7 @@ class FakeHost:
             s.RUNS_DIR + '/daily-20261212T040004Z.json': run_file('2026-12-12T04:00:04Z'),
             s.RUNS_DIR + '/daily-20261211T100004Z.json': run_file('2026-12-11T10:00:04Z'),
             s.RUNS_DIR + '/notes.txt': 'ignored',
+            s.BACKUP_STATUS: backup_status(),
             s.MONITOR_STATE: json.dumps({'version': 2, 'phase': 'OK', 'failures': 0,
                                          'lastUTC': int((NOW - 120) * 1000), 'queue': []}),
             '/proc/uptime': '864000.5 100.0\n',
@@ -140,7 +150,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(warnings(text), [])
         self.assertTrue(text.rstrip().endswith('RESULT=OK'))
-        for head in ('== API', '== Images', '== Timers', '== Sync', '== Arbuz', '== Monitor', '== Host'):
+        for head in ('== API', '== Images', '== Timers', '== Sync', '== Arbuz', '== Backup', '== Monitor', '== Host'):
             self.assertIn(head, text)
 
     def test_unhealthy_container(self):
@@ -229,6 +239,48 @@ class StatusTests(unittest.TestCase):
         h.mtimes = {}
         self.one_warning(h, 'arbuz.json not found')
 
+    def backup(self, **over):
+        h = FakeHost()
+        h.files[s.BACKUP_STATUS] = backup_status(**over)
+        return h
+
+    def test_backup_line(self):
+        _, text = report(FakeHost())
+        self.assertIn('last=2026-12-13 03:30Z (7h30m ago) file=%s counts=14/8/12 missing=0' % BACKUP_NAME, text)
+
+    def test_backup_still_accumulating_is_ok(self):
+        self.assertEqual(report(self.backup(counts={'daily': 1, 'weekly': 1, 'monthly': 1}))[0], 0)
+
+    def test_backup_copies_missing(self):
+        self.one_warning(self.backup(missing=2), 'backup: 2 copies missing in B2')
+
+    def test_backup_too_old(self):
+        self.one_warning(self.backup(lastSuccessAt='2026-12-12T03:30:00Z'), 'backup has not succeeded for 1d07h')
+
+    def test_backup_failure_after_success(self):
+        self.one_warning(self.backup(lastFailureAt='2026-12-13T03:31:00Z', lastFailure='upload'), 'backup failed: upload')
+
+    def test_backup_old_failure_is_history(self):
+        self.assertEqual(report(self.backup(lastFailureAt='2026-12-12T03:31:00Z', lastFailure='upload'))[0], 0)
+
+    def test_backup_never_succeeded(self):
+        self.one_warning(self.backup(lastSuccessAt=None, lastFile=None), 'backup has never succeeded')
+        self.one_warning(self.backup(lastSuccessAt=None, lastFile=None, lastFailureAt='2026-12-13T03:31:00Z',
+                                     lastFailure='dump'), 'backup failed: dump')
+
+    def test_backup_success_from_the_future(self):
+        self.one_warning(self.backup(lastSuccessAt='2026-12-14T03:30:00Z'), 'backup success time is in the future')
+
+    def test_backup_status_unreadable(self):
+        h = FakeHost()
+        del h.files[s.BACKUP_STATUS]
+        self.one_warning(h, 'backup status unreadable')
+        for broken in ('{', '[]', json.dumps({'version': 1}), backup_status(counts=None), backup_status(missing='0'),
+                       backup_status(lastSuccessAt='yesterday')):
+            h = FakeHost()
+            h.files[s.BACKUP_STATUS] = broken
+            self.one_warning(h, 'backup status unreadable')
+
     def test_monitor_not_run_for_15_minutes(self):
         h = FakeHost()
         h.files[s.MONITOR_STATE] = json.dumps({'version': 2, 'phase': 'OK', 'failures': 0,
@@ -281,7 +333,15 @@ class StatusTests(unittest.TestCase):
     def test_constants_match_the_design(self):
         self.assertEqual(s.API, 'http://127.0.0.1:18080')
         self.assertEqual(s.CONTAINERS, ('shymkent-app-api-1', 'shymkent-app-frontend-1', 'shymkent-postgres'))
-        self.assertEqual(s.TIMERS, ('shymkent-sync', 'shymkent-arbuz', 'shymkent-monitor', 'shymkent-report'))
+        self.assertEqual(s.TIMERS, ('shymkent-sync', 'shymkent-arbuz', 'shymkent-backup', 'shymkent-monitor',
+                                    'shymkent-report'))
+        self.assertEqual(s.IMAGE_ENVS['rclone'], '/etc/shymkent/backup/backup.env')
+        self.assertEqual(s.IMAGE_KEYS['rclone'], 'RCLONE_IMAGE')
+        self.assertIn('b2.env', s.FORBIDDEN)
+        self.assertEqual(s.BACKUP_STATUS, '/var/lib/shymkent/backup/state/status.json')
+        self.assertEqual(s.BACKUP_MAX_AGE, 26 * 3600)
+        names = [f.__name__ for f in s.SECTIONS]
+        self.assertEqual(names[names.index('section_arbuz') + 1], 'section_backup')
         self.assertEqual((s.SNAPSHOT_MAX_AGE, s.DAILY_MAX_AGE, s.ARBUZ_MAX_AGE, s.MONITOR_MAX_AGE, s.DISK_WARN_PCT),
                          (19 * 3600, 19 * 3600, 26 * 3600, 15 * 60, 85))
 

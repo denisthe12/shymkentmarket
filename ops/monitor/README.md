@@ -77,12 +77,17 @@ mark and the monitor state, then sends one message (3 attempts, 30 s apart; only
 ✅ 09:00 — опубликовано, 3/3 сети · без карточки: ARBUZ 61
 ✅ 15:00 — опубликовано, 3/3 сети
 ✅ Arbuz: файл обновлён в 07:00
+✅ Бэкап: B2 в 08:30, копий 14/8/12
 ✅ Монитор API: OK, проверка в 15:27
 ```
 
 Times are Shymkent (UTC+5). Sync slots are 04:00 and 10:00 UTC (window 1 h). A missing report is itself a signal
 (server or Docker down). `без карточки` lists products skipped for lack of a dictionary card: a reason for a
 dictionary PR. The Arbuz line is ❌ if `access-stop` exists or the file is missing, ⚠️ if the file is older than 26 h.
+
+The `Бэкап` line comes from `status.json` of the [offsite backup](../backup/shymkent/README.md): ❌ if the file is
+missing or unreadable, the last success is older than 26 h, a failure is newer than it, or a copy vanished from B2
+before its retention ended; ⚠️ «идёт накопление» while the layers hold fewer than 14/8/12 copies.
 
 ## Files on the server
 
@@ -93,6 +98,7 @@ dictionary PR. The Arbuz line is ❌ if `access-stop` exists or the file is miss
 | `/etc/shymkent/monitor/telegram.env` | exactly `BOT_TOKEN` and `ADMIN_ID` (compose passes the whole file to the container, so no other variables); root, mode 0600; units only test that it is readable |
 | `/var/lib/shymkent/monitor/state` | monitor state; owner UID 10002, mode 0700; never delete on rollback |
 | `/var/lib/shymkent/sync` | sync data; mounted read-only into the report container only |
+| `/var/lib/shymkent/backup/state` | offsite backup status; mounted read-only into the report container only (create it before installing this compose file) |
 | `/etc/systemd/system/shymkent-{monitor,report}.{service,timer}` | the four units from this directory |
 
 ## Rollout
@@ -109,6 +115,7 @@ saved, copied with a SHA-256 and loaded; nothing is built on the server.
    ```bash
    cd /var/lib/shymkent/release/monitor
    sudo env $(cat /etc/shymkent/monitor/image.env) MONITOR_STATE_DIR=/var/lib/shymkent/monitor/state SYNC_DATA_DIR=/var/lib/shymkent/sync \
+     BACKUP_STATE_DIR=/var/lib/shymkent/backup/state \
      docker compose -f compose.monitor.yml run --rm --entrypoint node monitor --input-type=module -e '
    import {randomBytes} from "node:crypto";
    import {createTelegramNotifier} from "./scripts/ops/telegram-notifier.mjs";

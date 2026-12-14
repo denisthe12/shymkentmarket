@@ -1,0 +1,35 @@
+# Offsite copy of the Shymkent database to Backblaze B2: one run (see shymkent-backup.timer and README.md).
+# Installed by hand on the VPS:
+#   /etc/systemd/system/shymkent-backup.service
+# The unit never starts at boot and is never enabled on its own: only the timer is enabled, and only
+# with the explicit approval of the Owner. A manual run: systemctl start shymkent-backup.service
+#
+# Needs /etc/shymkent/backup/backup.env (not secret: BACKUP_SCRIPT, PG_CONTAINER, BACKUP_GPG_HOME,
+# BACKUP_GPG_RECIPIENT, B2_BUCKET, RCLONE_IMAGE) and /etc/shymkent/backup/b2.env (the B2 key, root 0600).
+# The key file is handed to the rclone container only; systemd does not read it into this environment.
+#
+# Exit status of the run is visible in "systemctl status shymkent-backup.service" (Main PID ... status=N):
+#   0 copy uploaded, 1 failed run (the reason is in the journal and in status.json), 64 unsafe or missing
+#   configuration (nothing changed). Any non-zero status leaves the unit "failed".
+[Unit]
+Description=Shymkent Market offsite database backup (one run)
+Documentation=https://github.com/denisthe12/shymkentmarket/blob/main/ops/backup/shymkent/README.md
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+# No Condition*= lines on purpose: a missing file must fail the run visibly, not skip it silently.
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/shymkent/backup/backup.env
+Environment=BACKUP_AUTO_DIR=/var/backups/shymkent/auto
+Environment=BACKUP_STATE_DIR=/var/lib/shymkent/backup/state
+Environment=B2_ENV_FILE=/etc/shymkent/backup/b2.env
+ExecStartPre=/usr/bin/test -r /etc/shymkent/backup/b2.env
+ExecStartPre=/usr/bin/docker image inspect --format {{.Id}} ${RCLONE_IMAGE}
+ExecStart=/var/lib/shymkent/release/backup/offsite-backup.sh
+# A normal run takes about a minute; 30 minutes is the ceiling for a slow upload.
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle
+CPUSchedulingPolicy=batch
