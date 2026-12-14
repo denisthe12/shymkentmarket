@@ -121,6 +121,8 @@ export PG_CONTAINER=shymkent-postgres
 
 ## 5. Бэкап и проба восстановления
 
+Ежедневные копии вне сервера по расписанию — [`ops/backup/shymkent/README.md`](../../backup/shymkent/README.md). Ниже — ручной бэкап.
+
 Не запускайте бэкап одновременно с загрузкой цен (счётчики manifest берутся после дампа).
 
 ```bash
