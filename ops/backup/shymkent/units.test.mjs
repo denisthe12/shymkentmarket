@@ -75,3 +75,16 @@ test('systemd-analyze verify accepts both units', { skip: !hasAnalyze && 'system
     assert.deepEqual(complaints, [], complaints.join('\n'));
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
+
+test('the runbook keeps the B2 key out of /tmp and database dumps out of the checkout', () => {
+  const readme = read('README.md');
+  assert.doesNotMatch(readme, /\/tmp\/b2\.env|b2\.env` в `\/tmp/, 'the key never travels through a shared directory');
+  const installed = readme.indexOf('/dev/stdin /etc/shymkent/backup/b2.env');
+  assert.ok(installed > 0 && installed < readme.indexOf('gunzip -c /tmp/shymkent-rclone'), 'the key is locked away before anything else is done');
+  assert.match(readme, /chmod 600 "\$SRC"/);
+  const drill = readme.slice(readme.indexOf('## 6.'), readme.indexOf('## 7.'));
+  assert.match(drill, /cd "\$HOME\/shymkent-drill"/);
+  assert.match(drill, /bash <клон>\/ops\/postgres\/vps\/restore-drill\.sh/);
+  const ignored = readFileSync(resolve(dir, '../../../.gitignore'), 'utf8').split(/\r?\n/);
+  for (const pattern of ['*.dump.gpg', '*.dump.gpg.json']) assert.ok(ignored.includes(pattern), pattern);
+});

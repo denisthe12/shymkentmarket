@@ -109,7 +109,27 @@ sha256sum shymkent-backup-ops.tar.gz shymkent-monitor-ops.tar.gz shymkent-monito
 
 ## 4. Выкатка (сервер, root-оболочка `sudo -i`; по одному «да» на шаг)
 
-**4.1. Доставка** (с рабочей станции `scp` пяти файлов и `b2.env` в `/tmp/`), затем на сервере:
+**4.1. Ключ — первым.** Файл копируется в домашнюю папку вашего пользователя (не в `/tmp`, который читают все
+службы сервера) и сразу убирается под root. С рабочей станции:
+
+```powershell
+scp $env:USERPROFILE\b2.env <пользователь>@<сервер>:b2.env
+```
+
+Сразу на сервере (Windows-переводы строк убираются; проверка печатает только имена и длины):
+
+```bash
+SRC="$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)/b2.env"
+chmod 600 "$SRC"
+install -d -o root -g root -m 700 /etc/shymkent/backup
+tr -d '\r' < "$SRC" | install -o root -g root -m 600 /dev/stdin /etc/shymkent/backup/b2.env && rm "$SRC"
+awk -F= '/^RCLONE_CONFIG_B2_(TYPE|ACCOUNT|KEY)=/{print $1": "length($0)-length($1)-1; next}{print "посторонняя строка "NR}' /etc/shymkent/backup/b2.env
+```
+
+Ожидаем три строки с длинами больше нуля. Удалите `b2.env` и на рабочей станции:
+`Remove-Item $env:USERPROFILE\b2.env`.
+
+**4.2. Доставка артефактов** (с рабочей станции `scp` пяти файлов из раздела 3 в `/tmp/`), затем на сервере:
 
 ```bash
 cd /tmp && sha256sum shymkent-backup-ops.tar.gz shymkent-monitor-ops.tar.gz shymkent-monitor.tar.gz shymkent-rclone.tar.gz shymkent_status.py
@@ -121,10 +141,10 @@ cd /tmp && sha256sum shymkent-backup-ops.tar.gz shymkent-monitor-ops.tar.gz shym
 gunzip -c /tmp/shymkent-rclone.tar.gz | docker load && gunzip -c /tmp/shymkent-monitor.tar.gz | docker load
 ```
 
-**4.2. Каталоги, скрипт, настройки:**
+**4.3. Каталоги, скрипт, настройки:**
 
 ```bash
-install -d -o root -g root -m 700 /var/lib/shymkent/release/backup /etc/shymkent/backup /var/backups/shymkent/auto
+install -d -o root -g root -m 700 /var/lib/shymkent/release/backup /var/backups/shymkent/auto
 install -d -o root -g root -m 755 /var/lib/shymkent/backup
 install -d -o root -g 10002 -m 750 /var/lib/shymkent/backup/state
 tar -xzf /tmp/shymkent-backup-ops.tar.gz -C /var/lib/shymkent/release/backup
@@ -139,16 +159,6 @@ printf '%s\n' BACKUP_SCRIPT=/var/lib/shymkent/release/ops/postgres/vps/backup.sh
   > /etc/shymkent/backup/backup.env
 chmod 600 /etc/shymkent/backup/backup.env && cat /etc/shymkent/backup/backup.env
 ```
-
-**4.3. Ключ** (Windows-переводы строк убираются; проверка печатает только имена и длины):
-
-```bash
-tr -d '\r' < /tmp/b2.env | install -o root -g root -m 600 /dev/stdin /etc/shymkent/backup/b2.env && rm /tmp/b2.env
-awk -F= '/^RCLONE_CONFIG_B2_(TYPE|ACCOUNT|KEY)=/{print $1": "length($0)-length($1)-1; next}{print "посторонняя строка "NR}' /etc/shymkent/backup/b2.env
-```
-
-Ожидаем три строки с длинами больше нуля. Удалите `b2.env` и на рабочей станции:
-`Remove-Item $env:USERPROFILE\b2.env`.
 
 **4.4. Проверка отказа удаления** (синтетический файл; он заблокирован Object Lock 14 дней и сам уйдёт по
 правилу `daily/`):
@@ -218,12 +228,14 @@ systemctl enable --now shymkent-backup.timer && systemctl list-timers 'shymkent-
 
 ## 6. Проба восстановления (раз в месяц, после 1-го числа; рабочая станция)
 
-Из панели B2 скачайте свежую пару из `monthly/` (`.dump.gpg` и `.dump.gpg.json`) в одну папку. Из клона
-репозитория в Git Bash, с приватным ключом (образ — тот же, что в `ops/postgres/vps/README.md`):
+Из панели B2 скачайте свежую пару из `monthly/` (`.dump.gpg` и `.dump.gpg.json`) в папку `shymkent-drill` в
+домашнем каталоге. **Не в клон репозитория:** он публичный. В Git Bash, с приватным ключом; `<клон>` — путь к
+репозиторию (образ — тот же, что в `ops/postgres/vps/README.md`):
 
 ```bash
+cd "$HOME/shymkent-drill"
 DRILL_PG_IMAGE='postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9' \
-BACKUP_FILE="$PWD/shymkent-<метка>.dump.gpg" GPG_HOME="$HOME/.gnupg" bash ops/postgres/vps/restore-drill.sh
+BACKUP_FILE="$PWD/shymkent-<метка>.dump.gpg" GPG_HOME="$HOME/.gnupg" bash <клон>/ops/postgres/vps/restore-drill.sh
 ```
 
 Ожидаем `restore_drill:PASS`.
