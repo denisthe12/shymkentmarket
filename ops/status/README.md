@@ -2,8 +2,8 @@
 
 `shymkent_status.py` prints the state of the Shymkent Market server on one screen, so a check is one
 paste instead of a dozen commands. It is read-only: it starts, stops and writes nothing, and it never
-opens secret files (`telegram.env`, `sync.env`, anything under `/etc/shymkent/secrets`; the code refuses
-those paths). Image tags are read from the non-secret `image.env` files. It is not installed until the
+opens secret files (`telegram.env`, `sync.env`, `b2.env`, anything under `/etc/shymkent/secrets`; the code
+refuses those paths). Image tags are read from the non-secret `image.env` files and `backup.env`. It is not installed until the
 Owner rolls it out (see [`ops/monitor/README.md`](../monitor/README.md)).
 
 Sections:
@@ -11,10 +11,11 @@ Sections:
 | Section | What it shows | Warns when |
 | --- | --- | --- |
 | API | containers `shymkent-app-api-1`, `shymkent-app-frontend-1`, `shymkent-postgres` (state, health, restarts), `/health/live`, `/health/ready` on the loopback API port, published `snapshotAt` from `/api/dashboard` | container missing, not running/healthy, restarts > 0, health not 200, snapshot older than 19 h |
-| Images | the tag named in each of the sync, Arbuz and monitor `image.env` files | the file is unreadable, or the tag is not in `docker images` |
-| Timers | `shymkent-sync`, `shymkent-arbuz`, `shymkent-monitor`, `shymkent-report`: last/next run and last service result | timer not active, service result not `success` |
+| Images | the tag named in each of the sync, Arbuz and monitor `image.env` files, and `RCLONE_IMAGE` in `backup.env` | the file is unreadable, or the tag is not in `docker images` |
+| Timers | `shymkent-sync`, `shymkent-arbuz`, `shymkent-backup`, `shymkent-monitor`, `shymkent-report`: last/next run and last service result | timer not active, service result not `success` |
 | Sync | last 4 daily run files from the sync `runs/` directory | last run exit ≠ 0 (1, 3, 4 explained), running > 25 min, no run for 19 h |
 | Arbuz | age of `sources/arbuz.json`, the `arbuz/access-stop` mark | file missing or older than 26 h, mark present |
+| Backup | `status.json` of the [offsite backup](../backup/shymkent/README.md): last success, file, copies per layer in B2, lost copies | file unreadable, last success older than 26 h or in the future, a failure newer than the last success, copies missing in B2 (fewer than 14/8/12 is not a warning) |
 | Monitor | `state.json`: phase, failures, last run, queue; last journal line | phase ≠ OK, undelivered alerts, no run for 15 min |
 | Host | uptime, load, available memory, disk `/` and `/var/lib/docker`, reboot flag | disk ≥ 85 %, reboot required |
 
