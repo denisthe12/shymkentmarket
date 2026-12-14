@@ -1,12 +1,17 @@
-// One-shot daily report: reads sync run files, the Arbuz file mtime and the monitor state (read-only), sends one Telegram message.
+// One-shot daily report: reads sync run files, the Arbuz file mtime, the offsite backup status and the monitor state
+// (read-only), sends one Telegram message.
 import fs from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { parseStateText } from './monitor-state.mjs';
 import { createTelegramSender, validateTelegramConfig } from './telegram-notifier.mjs';
 
-// Container paths: the compose project mounts sync data at /data (read-only) and monitor state at /state.
+// Container paths: the compose project mounts sync data at /data and the backup status at /backup (both read-only), monitor state at /state.
 const RUNS_DIR = '/data/runs', STATE_PATH = '/state/state.json', ARBUZ_FILE = '/data/sources/arbuz.json', ARBUZ_STOP = '/data/arbuz/access-stop';
-const HOUR = 3600000, DAY = 24 * HOUR, LOCAL = 5 * HOUR, STUCK = 25 * 60000, STALE_MONITOR = 15 * 60000, ARBUZ_FRESH = 26 * HOUR;
+const BACKUP_STATUS = '/backup/status.json';
+const HOUR = 3600000, DAY = 24 * HOUR, LOCAL = 5 * HOUR, STUCK = 25 * 60000, STALE_MONITOR = 15 * 60000, ARBUZ_FRESH = 26 * HOUR, BACKUP_FRESH = 26 * HOUR;
+// Copies each layer holds once it has filled up (the retention of the bucket's lifecycle rules).
+const BACKUP_FULL = { daily: 14, weekly: 8, monthly: 12 };
+const BACKUP_REASONS = ['dump', 'upload', 'list', 'rotate'];
 const FILE_NAME = /^daily-\d{8}T\d{6}Z\.json$/;
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const hhmm = ms => new Date(ms + LOCAL).toISOString().slice(11, 16);
@@ -88,12 +93,41 @@ export function arbuzLine(now, { mtimeMs, stopped }) {
   return `⚠️ Arbuz: файл старше суток, обновлён ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} в ${at}`;
 }
 
-export function buildReport({ now, runs, monitorState, arbuz = { mtimeMs: null, stopped: false } }) {
+// The status.json of ops/backup/shymkent/offsite-backup.sh; anything unexpected is treated as no status at all.
+export function parseBackupStatus(text) {
+  let v;
+  try { v = JSON.parse(text); } catch { return null; }
+  const time = t => t === null || (typeof t === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(t) && Number.isFinite(Date.parse(t)));
+  const count = n => Number.isInteger(n) && n >= 0;
+  if (!v || typeof v !== 'object' || v.version !== 1 || !time(v.lastSuccessAt) || !time(v.lastFailureAt)
+    || !(v.lastFailure === null || BACKUP_REASONS.includes(v.lastFailure)) || !count(v.missing)
+    || !v.counts || !Object.keys(BACKUP_FULL).every(layer => count(v.counts[layer]))) return null;
+  return v;
+}
+
+export function backupLine(now, s) {
+  if (!s) return '❌ Бэкап: status.json не найден';
+  const success = s.lastSuccessAt === null ? null : Date.parse(s.lastSuccessAt);
+  const failed = s.lastFailureAt !== null && (success === null || Date.parse(s.lastFailureAt) > success);
+  const reason = failed && s.lastFailure ? ` (сбой: ${s.lastFailure})` : '';
+  if (success === null) return `❌ Бэкап: успешных бэкапов ещё не было${reason}`;
+  const at = hhmm(success), age = now - success;
+  if (failed || age > BACKUP_FRESH || age < 0) {
+    const d = new Date(success + LOCAL);
+    return `❌ Бэкап: последний успешный ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} в ${at}${reason}`;
+  }
+  const copies = `B2 в ${at}, копий ${s.counts.daily}/${s.counts.weekly}/${s.counts.monthly}`;
+  if (s.missing > 0) return `❌ Бэкап: в B2 пропало копий: ${s.missing} (${copies})`;
+  const full = Object.entries(BACKUP_FULL).every(([layer, n]) => s.counts[layer] >= n);
+  return full ? `✅ Бэкап: ${copies}` : `⚠️ Бэкап: ${copies} (идёт накопление)`;
+}
+
+export function buildReport({ now, runs, monitorState, arbuz = { mtimeMs: null, stopped: false }, backup = null }) {
   const a = new Date(now + LOCAL);
   const lines = [`Отчёт Shymkent Market · ${a.getUTCDate()} ${MONTHS[a.getUTCMonth()]}`];
   const slots = expectedSlots(now), pick = s => pickRun(s, runs);
   for (const s of slots.filter(x => x.kind === 'daily')) lines.push(dailyLine(s, pick(s), now));
-  lines.push(arbuzLine(now, arbuz), monitorLine(now, monitorState));
+  lines.push(arbuzLine(now, arbuz), backupLine(now, backup), monitorLine(now, monitorState));
   return lines.join('\n');
 }
 
@@ -129,7 +163,9 @@ export async function main(args, env = {}, deps = {}) {
   const arbuz = { mtimeMs: await mtime(deps.arbuzFile ?? ARBUZ_FILE), stopped: (await mtime(deps.arbuzStop ?? ARBUZ_STOP)) !== null };
   let monitorState = null;
   try { monitorState = parseStateText(await readFile(deps.statePath ?? STATE_PATH)); } catch { monitorState = null; }
-  const text = buildReport({ now, runs, monitorState, arbuz }), lines = text.split('\n').length;
+  let backup = null;
+  try { backup = parseBackupStatus(await readFile(deps.backupStatusPath ?? BACKUP_STATUS)); } catch { backup = null; }
+  const text = buildReport({ now, runs, monitorState, arbuz, backup }), lines = text.split('\n').length;
   const ok = await sendReport(text, { send, sleep: deps.sleep });
   return ok ? done(0, { outcome: 'SENT', reason: null, lines }) : done(1, { outcome: 'FAILED', reason: 'delivery_failed', lines });
 }

@@ -33,7 +33,7 @@ for (const [name, run, service, timeout] of [['monitor', 'shymkent-monitor-run',
     assert.equal(one(s, 'WorkingDirectory'), '/var/lib/shymkent/release/monitor');
     assert.equal(one(s, 'ExecStart'), `/usr/bin/docker compose -f compose.monitor.yml run --rm --name ${run} ${service}`);
     assert.deepEqual(s.EnvironmentFile, ['/etc/shymkent/monitor/image.env']);
-    assert.deepEqual([...s.Environment].sort(), ['MONITOR_STATE_DIR=/var/lib/shymkent/monitor/state', 'SYNC_DATA_DIR=/var/lib/shymkent/sync']);
+    assert.deepEqual([...s.Environment].sort(), ['BACKUP_STATE_DIR=/var/lib/shymkent/backup/state', 'MONITOR_STATE_DIR=/var/lib/shymkent/monitor/state', 'SYNC_DATA_DIR=/var/lib/shymkent/sync']);
     assert.equal(s.ExecStartPre[0], `-/usr/bin/docker rm -f ${run}`);
     assert.deepEqual(s.ExecStartPre.slice(1), ['/usr/bin/test -r /etc/shymkent/monitor/telegram.env', '/usr/bin/docker image inspect --format {{.Id}} ${MONITOR_IMAGE}']);
     assert.deepEqual(s.ExecStopPost, [`-/usr/bin/docker rm -f ${run}`]);

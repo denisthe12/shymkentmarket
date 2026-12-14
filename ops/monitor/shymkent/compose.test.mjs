@@ -17,10 +17,10 @@ writeFileSync(fakeEnv, '');
 const compose = join(work, 'compose.monitor.yml');
 writeFileSync(compose, readFileSync(composeSource, 'utf8').replace(SERVER_ENV, fakeEnv.replaceAll('\\', '/')));
 const hasDocker = spawnSync('docker', ['compose', 'version'], { stdio: 'ignore' }).status === 0;
-const base = { MONITOR_IMAGE: 'shymkent-monitor:test', MONITOR_STATE_DIR: '/var/lib/shymkent/monitor/state', SYNC_DATA_DIR: '/var/lib/shymkent/sync' };
+const base = { MONITOR_IMAGE: 'shymkent-monitor:test', MONITOR_STATE_DIR: '/var/lib/shymkent/monitor/state', SYNC_DATA_DIR: '/var/lib/shymkent/sync', BACKUP_STATE_DIR: '/var/lib/shymkent/backup/state' };
 // --no-env-resolution: the env file lives on the server, it does not exist where the test runs
 const config = vars => spawnSync('docker', ['compose', '-f', compose, 'config', '--no-env-resolution', '--format', 'json'], {
-  env: { ...process.env, MONITOR_IMAGE: '', MONITOR_STATE_DIR: '', SYNC_DATA_DIR: '', ...vars }, encoding: 'utf8',
+  env: { ...process.env, MONITOR_IMAGE: '', MONITOR_STATE_DIR: '', SYNC_DATA_DIR: '', BACKUP_STATE_DIR: '', ...vars }, encoding: 'utf8',
 });
 
 test('monitor and report services are hardened, bounded, one-shot and unpublished', { skip: !hasDocker }, () => {
@@ -53,7 +53,7 @@ test('monitor and report services are hardened, bounded, one-shot and unpublishe
   assert.deepEqual(cfg.services.report.command, ['scripts/ops/sync-report.mjs', '--run']);
 });
 
-test('monitor writes only its state; report reads state and sync data read-only', { skip: !hasDocker }, () => {
+test('monitor writes only its state; report reads state, sync data and backup status read-only', { skip: !hasDocker }, () => {
   const cfg = JSON.parse(config(base).stdout);
   const monitor = cfg.services.monitor, report = cfg.services.report;
   assert.equal(monitor.environment.SHYMKENT_MONITOR_DELIVERY, 'telegram');
@@ -61,7 +61,7 @@ test('monitor writes only its state; report reads state and sync data read-only'
   assert.deepEqual(monitor.volumes.map(v => [v.source, v.target, !!v.read_only]), [[base.MONITOR_STATE_DIR, '/state', false]]);
   assert.ok(!monitor.volumes.some(v => v.target === '/data'), 'the monitor does not mount sync data');
   assert.deepEqual(report.volumes.map(v => [v.source, v.target, v.read_only]).sort(),
-    [[base.MONITOR_STATE_DIR, '/state', true], [base.SYNC_DATA_DIR, '/data', true]].sort());
+    [[base.MONITOR_STATE_DIR, '/state', true], [base.SYNC_DATA_DIR, '/data', true], [base.BACKUP_STATE_DIR, '/backup', true]].sort());
 });
 
 test('compose refuses to render without required variables', { skip: !hasDocker }, () => {

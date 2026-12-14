@@ -7,6 +7,8 @@
 #   MONITOR_IMAGE      monitor image reference loaded on the host (ops/monitor/shymkent/Dockerfile)
 #   MONITOR_STATE_DIR  absolute host directory for the monitor state (owned by UID 10002, mode 0700)
 #   SYNC_DATA_DIR      the same host directory the sync project mounts; the report reads it read-only
+#   BACKUP_STATE_DIR   state directory of the offsite backup (ops/backup/shymkent); the report reads status.json
+#                      read-only. Compose checks it for both services, so both units set it.
 # Secrets (BOT_TOKEN, ADMIN_ID) are only in the root-owned env_file on the server, never in this file.
 # host networking: the probes need both 127.0.0.1 (local API health) and the public domain.
 name: shymkent-monitor
@@ -54,4 +56,8 @@ services:
       - type: bind
         source: ${SYNC_DATA_DIR:?set SYNC_DATA_DIR to an absolute path}
         target: /data
+        read_only: true
+      - type: bind
+        source: ${BACKUP_STATE_DIR:?set BACKUP_STATE_DIR to an absolute path}
+        target: /backup
         read_only: true

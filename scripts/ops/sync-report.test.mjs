@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRunFile, expectedSlots, pickRun, buildReport, arbuzLine, sendReport, main } from './sync-report.mjs';
+import { parseRunFile, expectedSlots, pickRun, buildReport, arbuzLine, backupLine, parseBackupStatus, sendReport, main } from './sync-report.mjs';
 import { parseStateText } from './monitor-state.mjs';
 
 const NOW = Date.UTC(2026, 11, 13, 10, 30), HOUR = 3600000;
@@ -12,16 +12,21 @@ const weekly = (startMs, over = {}) => ({ ...daily(startMs), kind: 'weekly', ...
 const okState = lastUTC => ({ version: 2, phase: 'OK', failures: 0, lastUTC, queue: [] });
 const q = n => Array.from({ length: n }, (_, i) => ({ id: String(i).padStart(32, 'a'), type: i % 2 ? 'incident_recovered' : 'incident_opened', atUTC: 1, attempts: 1 }));
 const freshArbuz = { mtimeMs: Date.UTC(2026, 11, 13, 2, 0), stopped: false };
-const one = (now, runs, monitorState = okState(now - 3 * 60000), arbuz = freshArbuz) => buildReport({ now, runs, monitorState, arbuz }).split('\n');
+// A status.json as offsite-backup.sh writes it: a success at 03:30 UTC of the given day, all layers full.
+const ok = (over = {}, day = 14) => ({ version: 1, lastSuccessAt: `2026-12-${day}T03:30:00Z`, lastFile: 'shymkent-20261214T033000Z-0000000a.dump.gpg',
+  lastBytes: 1, lastFailureAt: null, lastFailure: null, counts: { daily: 14, weekly: 8, monthly: 12 }, missing: 0,
+  ledger: { daily: [], weekly: [], monthly: [] }, ...over });
+const freshBackup = ok({}, 13);
+const one = (now, runs, monitorState = okState(now - 3 * 60000), arbuz = freshArbuz) => buildReport({ now, runs, monitorState, arbuz, backup: freshBackup }).split('\n');
 const regular = [daily(D(13, 4, 0, 3)), daily(D(13, 10, 0, 9))];
 const slot10 = over => one(NOW, [daily(D(13, 4)), daily(D(13, 10), over)])[2];
 
 test('Sunday example with skippedUnmapped tail', () => {
   const runs = [daily(D(13, 4, 0, 3), { skippedUnmapped: { ARBUZ: 61 } }), daily(D(13, 10, 0, 9), { skippedUnmapped: { ARBUZ: 61 } })];
-  assert.equal(buildReport({ now: NOW, runs, monitorState: okState(Date.UTC(2026, 11, 13, 10, 27)), arbuz: freshArbuz }),
+  assert.equal(buildReport({ now: NOW, runs, monitorState: okState(Date.UTC(2026, 11, 13, 10, 27)), arbuz: freshArbuz, backup: freshBackup }),
     ['Отчёт Shymkent Market · 13 декабря', '✅ 09:00 — опубликовано, 3/3 сети · без карточки: ARBUZ 61',
       '✅ 15:00 — опубликовано, 3/3 сети · без карточки: ARBUZ 61', '✅ Arbuz: файл обновлён в 07:00',
-      '✅ Монитор API: OK, проверка в 15:27'].join('\n'));
+      '✅ Бэкап: B2 в 08:30, копий 14/8/12', '✅ Монитор API: OK, проверка в 15:27'].join('\n'));
 });
 test('parseRunFile keeps skippedUnmapped', () => {
   assert.deepEqual(parseRunFile(JSON.stringify(daily(D(13, 4), { skippedUnmapped: { ARBUZ: 61 } }))).skippedUnmapped, { ARBUZ: 61 });
@@ -73,9 +78,9 @@ test('Arbuz line', () => {
   assert.equal(arbuzLine(NOW, { mtimeMs: null, stopped: true }), '❌ Arbuz: скрап остановлен (access-stop), нужен Owner');
   assert.equal(arbuzLine(NOW, { mtimeMs: null, stopped: false }), '❌ Arbuz: arbuz.json не найден');
 });
-test('line order: header, sync rows, Arbuz, monitor', () => {
+test('line order: header, sync rows, Arbuz, backup, monitor', () => {
   const lines = one(NOW, regular);
-  assert.match(lines[0], /^Отчёт Shymkent Market · 13 декабря$/); assert.match(lines[3], /^✅ Arbuz/); assert.match(lines[4], /Монитор API/); assert.equal(lines.length, 5);
+  assert.match(lines[0], /^Отчёт Shymkent Market · 13 декабря$/); assert.match(lines[3], /^✅ Arbuz/); assert.match(lines[4], /^✅ Бэкап/); assert.match(lines[5], /Монитор API/); assert.equal(lines.length, 6);
 });
 test('monitor rows and plurals', () => {
   const last = l => l.at(-1), fresh = NOW - 3 * 60000;
@@ -158,7 +163,7 @@ test('main --run sends report, prints only fixed JSON, ignores foreign names and
   assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].split('\n')[2], '✅ 15:00 — опубликовано, 3/3 сети');
   assert.equal(h.sent[0].split('\n')[3], '✅ Arbuz: файл обновлён в 07:00');
-  assert.deepEqual(h.out, ['{"outcome":"SENT","reason":null,"lines":5}']);
+  assert.deepEqual(h.out, ['{"outcome":"SENT","reason":null,"lines":6}']);
   assert.deepEqual(h.statted.sort(), ['/data/arbuz/access-stop', '/data/sources/arbuz.json']);
 });
 test('access-stop mark wins over a fresh Arbuz file', async () => {
@@ -178,13 +183,14 @@ test('missing runs dir and invalid file still produce a report', async () => {
     const lines = h.sent[0].split('\n');
     assert.equal(lines[1], '❌ 09:00 — прогон не найден');
     assert.equal(lines[2], '❌ 15:00 — прогон не найден');
-    assert.equal(lines[4], '❌ Монитор API: состояние не прочитано');
+    assert.equal(lines[4], '❌ Бэкап: status.json не найден');
+    assert.equal(lines[5], '❌ Монитор API: состояние не прочитано');
   }
 });
 test('main maps failures and missing config; never prints secrets', async () => {
   let h = harness({}, null, { send: async () => false });
   assert.equal(await main(['--run'], env, h.deps), 1);
-  assert.deepEqual(h.out, ['{"outcome":"FAILED","reason":"delivery_failed","lines":5}']);
+  assert.deepEqual(h.out, ['{"outcome":"FAILED","reason":"delivery_failed","lines":6}']);
   h = harness({}, null);
   assert.equal(await main(['--run'], {}, h.deps), 2);
   assert.deepEqual(h.out, ['{"outcome":"BLOCKED","reason":"delivery_not_configured"}']);
@@ -192,4 +198,49 @@ test('main maps failures and missing config; never prints secrets', async () => 
   h = harness({}, null);
   assert.equal(await main(['--bogus'], env, h.deps), 2);
   assert.ok(!h.out.join('').includes(env.BOT_TOKEN));
+});
+
+const MORNING = Date.UTC(2026, 11, 14, 5, 30);
+const line = status => backupLine(MORNING, status);
+test('backup line: fresh success is complete, accumulating or has lost copies', () => {
+  assert.equal(line(null), '❌ Бэкап: status.json не найден');
+  assert.equal(line(ok()), '✅ Бэкап: B2 в 08:30, копий 14/8/12');
+  assert.equal(line(ok({ counts: { daily: 15, weekly: 9, monthly: 12 } })), '✅ Бэкап: B2 в 08:30, копий 15/9/12');
+  assert.equal(line(ok({ counts: { daily: 3, weekly: 1, monthly: 1 } })), '⚠️ Бэкап: B2 в 08:30, копий 3/1/1 (идёт накопление)');
+  assert.equal(line(ok({ missing: 2 })), '❌ Бэкап: в B2 пропало копий: 2 (B2 в 08:30, копий 14/8/12)');
+  assert.equal(line(ok({ missing: 1, counts: { daily: 3, weekly: 1, monthly: 1 } })).slice(0, 1), '❌');
+});
+test('backup line: a newer failure, a stale or an impossible success is never ✅', () => {
+  const failed = { lastFailureAt: '2026-12-14T03:31:00Z', lastFailure: 'upload' };
+  assert.equal(line(ok(failed, 13)), '❌ Бэкап: последний успешный 13 декабря в 08:30 (сбой: upload)');
+  assert.equal(line(ok({ lastSuccessAt: '2026-12-13T03:00:00Z' })), '❌ Бэкап: последний успешный 13 декабря в 08:00');
+  assert.equal(backupLine(Date.parse('2026-12-15T05:30:00Z'), ok()).slice(0, 1), '✅', '26 h exactly is still fresh');
+  assert.equal(backupLine(Date.parse('2026-12-15T05:30:01Z'), ok()).slice(0, 1), '❌');
+  assert.equal(line(ok({ ...failed, lastSuccessAt: null, lastFailure: 'dump' })), '❌ Бэкап: успешных бэкапов ещё не было (сбой: dump)');
+  assert.equal(line(ok({ lastSuccessAt: null })), '❌ Бэкап: успешных бэкапов ещё не было');
+  assert.equal(line(ok({}, 15)).slice(0, 1), '❌', 'a success from the future');
+  // A failure older than the last success is history.
+  assert.equal(line(ok({ lastFailureAt: '2026-12-13T03:31:00Z', lastFailure: 'list' })).slice(0, 1), '✅');
+});
+test('parseBackupStatus accepts only a well-formed v1 status', () => {
+  assert.deepEqual(parseBackupStatus(JSON.stringify(ok())), ok());
+  const broken = ['', '{', 'null', '[]', JSON.stringify(ok({ version: 2 })), JSON.stringify(ok({ lastSuccessAt: 'yesterday' })),
+    JSON.stringify(ok({ lastSuccessAt: undefined })), JSON.stringify(ok({ lastFailureAt: 5 })), JSON.stringify(ok({ lastFailure: '<b>x</b>' })),
+    JSON.stringify(ok({ counts: { daily: 1, weekly: 1 } })), JSON.stringify(ok({ counts: { daily: -1, weekly: 1, monthly: 1 } })),
+    JSON.stringify(ok({ counts: null })), JSON.stringify(ok({ missing: '0' })), JSON.stringify(ok({ missing: undefined }))];
+  for (const text of broken) assert.equal(parseBackupStatus(text), null, text);
+});
+test('main reads /backup/status.json; an unreadable or damaged file still sends a ❌ line', async () => {
+  const state = JSON.stringify(okState(Date.UTC(2026, 11, 13, 10, 27)));
+  const sentLine = async content => {
+    const h = harness(content === undefined ? {} : { 'status.json': content }, state);
+    const paths = [], readFile = h.deps.readFile;
+    h.deps.readFile = async p => { paths.push(p); if (p.endsWith('status.json') && content === undefined) throw Error('ENOENT'); return readFile(p); };
+    assert.equal(await main(['--run'], env, h.deps), 0);
+    assert.ok(paths.includes('/backup/status.json'));
+    return h.sent[0].split('\n')[4];
+  };
+  assert.equal(await sentLine(JSON.stringify(ok({}, 13))), '✅ Бэкап: B2 в 08:30, копий 14/8/12');
+  assert.equal(await sentLine(undefined), '❌ Бэкап: status.json не найден');
+  assert.equal(await sentLine('{"version":1'), '❌ Бэкап: status.json не найден');
 });
