@@ -50,9 +50,31 @@ Baseline: `dc47c7a` (`main`). Ветка: `claude/database-backup-google-drive-f
 | `python3 -B -m unittest discover -s ops/status -p '*_test.py'` | Linux-контейнер | PASS (34) |
 | `node scripts/ops/sync-report.mjs --offline` | Windows | PASS |
 | `run-local.mjs ops,security` | локальный CI | PASS |
+| `run-local.mjs` (все 10 групп) на `cd01668` | локальный CI | 9 PASS, `ops` FAIL: 2 теста `image.test.mjs` монитора — в образе локального CI нет buildx |
+| `run-local.mjs ops,postgres` на чистом `main` `dc47c7a` | локальный CI | `ops` FAIL теми же двумя тестами: сбой не от ветки |
+| все 10 групп на `2c1f5c8`, копия локального CI с buildx и compose из `docker:cli` | локальный CI (копия вне репозитория) | PASS |
+| `node --test ops/backup/shymkent/{units,offsite-backup}.test.mjs` после правок рецензии | Linux-контейнер | PASS (21) |
 | GitHub CI | — | NOT_RUN (ветка не запушена) |
 | B2: ключ, бакет, загрузка, отказ удаления; сервер; отчёт в Telegram; `restore-drill.sh` копии из B2 | — | NOT_RUN (выкатка) |
 | запуск `b2v5` внутри образа `backblazeit/b2:5.0.4`; поведение `rclone lsf` на пустом префиксе B2 | — | NOT_RUN (проверяется при выкатке) |
+
+## Рецензия ветки
+
+Один свежий рецензент на всю ветку (`dc47c7a..cd01668`): критичных нет, два важных — оба в инструкции, оба
+исправлены (`2c1f5c8`, тест RED → GREEN): проба восстановления клала дамп в клон публичного репозитория
+(теперь отдельная папка, `.gitignore` закрывает `*.dump.gpg*`), ключ `b2.env` лежал читаемым в `/tmp`
+(теперь домашняя папка и первым шагом под root).
+
+Отложенные мелкие замечания:
+
+- `status.json` с неверной формой `ledger` заставляет каждый запуск кончаться `FAIL state` (лечится удалением файла).
+- В числе копий учитывается дамп, чей manifest не доехал.
+- Раздел 7 README не называет `FAIL state` и причины кода 64; не сказано, что предупреждение о неактивном
+  таймере между шагами 4.7 и 4.8 ожидаемо.
+- `Nice`/IO и `TimeoutStartSec` юнита не действуют на контейнеры `pg_dump` и rclone.
+- Фраза «Object Lock позже включить нельзя» могла устареть; лимит $0 задан только для хранения.
+- Команды образов (`b2v5`, digest, `docker save` одной платформы) не прогонялись: прогнать при подготовке
+  артефактов, до выкатки.
 
 ## Риски
 
