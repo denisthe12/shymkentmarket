@@ -41,8 +41,8 @@ INSPECT = ('{{.Config.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Hea
 # Files this tool must never open, whatever a section asks for.
 FORBIDDEN = ('telegram.env', 'sync.env', 'b2.env', '/etc/shymkent/secrets')
 
-SNAPSHOT_MAX_AGE = 19 * 3600   # sync at 04:00 and 10:00 UTC: the longest gap (10:00 -> 04:00) is 18 h
-DAILY_MAX_AGE = 19 * 3600
+SNAPSHOT_MAX_AGE = 20 * 3600   # sync at 05:00 and 10:00 UTC: the longest gap (10:00 -> 05:00) is 19 h
+DAILY_MAX_AGE = 20 * 3600
 ARBUZ_MAX_AGE = 26 * 3600      # the scrape runs daily at 02:00 UTC
 RUN_STUCK = 25 * 60
 BACKUP_MAX_AGE = 26 * 3600     # the offsite backup runs daily at 03:30 UTC

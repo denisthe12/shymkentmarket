@@ -74,14 +74,14 @@ mark and the monitor state, then sends one message (3 attempts, 30 s apart; only
 
 ```
 Отчёт Shymkent Market · 13 декабря
-✅ 09:00 — опубликовано, 3/3 сети · без карточки: ARBUZ 61
+✅ 10:00 — опубликовано, 3/3 сети · без карточки: ARBUZ 61
 ✅ 15:00 — опубликовано, 3/3 сети
 ✅ Arbuz: файл обновлён в 07:00
 ✅ Бэкап: B2 в 08:30, копий 14/8/12
 ✅ Монитор API: OK, проверка в 15:27
 ```
 
-Times are Shymkent (UTC+5). Sync slots are 04:00 and 10:00 UTC (window 1 h). A missing report is itself a signal
+Times are Shymkent (UTC+5). Sync slots are 05:00 and 10:00 UTC (window 1 h). A missing report is itself a signal
 (server or Docker down). `без карточки` lists products skipped for lack of a dictionary card: a reason for a
 dictionary PR. The Arbuz line is ❌ if `access-stop` exists or the file is missing, ⚠️ if the file is older than 26 h.
 

@@ -178,7 +178,7 @@ class StatusTests(unittest.TestCase):
 
     def test_snapshot_just_inside_limit_is_ok(self):
         h = FakeHost()
-        h.snapshot = '2026-12-12T16:30:00.000Z'
+        h.snapshot = '2026-12-12T15:50:00.000Z'  # 19h10m: the 10:00 to 05:00 UTC gap plus a run
         self.assertEqual(report(h)[0], 0)
 
     def test_image_tag_not_loaded(self):
@@ -201,18 +201,18 @@ class StatusTests(unittest.TestCase):
         h.files[s.RUNS_DIR + '/daily-20261213T100009Z.json'] = run_file('2026-12-13T10:00:09Z', exit_code=3)
         self.one_warning(h, 'last daily exit=3')
 
-    def test_no_run_for_19_hours(self):
+    def test_no_run_for_20_hours(self):
         h = FakeHost()
         for k in list(h.files):
             if k.startswith(s.RUNS_DIR + '/daily-20261213T1'):
                 del h.files[k]
-        h.files[s.RUNS_DIR + '/daily-20261213T040003Z.json'] = run_file('2026-12-12T15:00:00Z')
-        self.one_warning(h, 'no daily run for 20h00m')
+        h.files[s.RUNS_DIR + '/daily-20261213T040003Z.json'] = run_file('2026-12-12T14:00:00Z')
+        self.one_warning(h, 'no daily run for 21h00m')
 
-    def test_sync_gap_of_18_hours_is_normal(self):
+    def test_sync_gap_of_19_hours_is_normal(self):
         h = FakeHost()
         h.files = {k: v for k, v in h.files.items() if not k.startswith(s.RUNS_DIR + '/')}
-        h.files[s.RUNS_DIR + '/daily-20261212T100000Z.json'] = run_file('2026-12-12T17:00:00Z')
+        h.files[s.RUNS_DIR + '/daily-20261212T100000Z.json'] = run_file('2026-12-12T15:50:00Z')
         self.assertEqual(report(h)[0], 0)
 
     def test_stuck_run(self):
@@ -343,7 +343,7 @@ class StatusTests(unittest.TestCase):
         names = [f.__name__ for f in s.SECTIONS]
         self.assertEqual(names[names.index('section_arbuz') + 1], 'section_backup')
         self.assertEqual((s.SNAPSHOT_MAX_AGE, s.DAILY_MAX_AGE, s.ARBUZ_MAX_AGE, s.MONITOR_MAX_AGE, s.DISK_WARN_PCT),
-                         (19 * 3600, 19 * 3600, 26 * 3600, 15 * 60, 85))
+                         (20 * 3600, 20 * 3600, 26 * 3600, 15 * 60, 85))
 
 
 if __name__ == '__main__':

@@ -10,10 +10,10 @@ Sections:
 
 | Section | What it shows | Warns when |
 | --- | --- | --- |
-| API | containers `shymkent-app-api-1`, `shymkent-app-frontend-1`, `shymkent-postgres` (state, health, restarts), `/health/live`, `/health/ready` on the loopback API port, published `snapshotAt` from `/api/dashboard` | container missing, not running/healthy, restarts > 0, health not 200, snapshot older than 19 h |
+| API | containers `shymkent-app-api-1`, `shymkent-app-frontend-1`, `shymkent-postgres` (state, health, restarts), `/health/live`, `/health/ready` on the loopback API port, published `snapshotAt` from `/api/dashboard` | container missing, not running/healthy, restarts > 0, health not 200, snapshot older than 20 h |
 | Images | the tag named in each of the sync, Arbuz and monitor `image.env` files, and `RCLONE_IMAGE` in `backup.env` | the file is unreadable, or the tag is not in `docker images` |
 | Timers | `shymkent-sync`, `shymkent-arbuz`, `shymkent-backup`, `shymkent-monitor`, `shymkent-report`: last/next run and last service result | timer not active, service result not `success` |
-| Sync | last 4 daily run files from the sync `runs/` directory | last run exit ≠ 0 (1, 3, 4 explained), running > 25 min, no run for 19 h |
+| Sync | last 4 daily run files from the sync `runs/` directory | last run exit ≠ 0 (1, 3, 4 explained), running > 25 min, no run for 20 h |
 | Arbuz | age of `sources/arbuz.json`, the `arbuz/access-stop` mark | file missing or older than 26 h, mark present |
 | Backup | `status.json` of the [offsite backup](../backup/shymkent/README.md): last success, file, copies per layer in B2, lost copies | file unreadable, last success older than 26 h or in the future, a failure newer than the last success, copies missing in B2 (fewer than 14/8/12 is not a warning) |
 | Monitor | `state.json`: phase, failures, last run, queue; last journal line | phase ≠ OK, undelivered alerts, no run for 15 min |

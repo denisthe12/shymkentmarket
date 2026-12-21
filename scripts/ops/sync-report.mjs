@@ -29,7 +29,7 @@ export function parseRunFile(text) {
 export function expectedSlots(now) {
   const slots = [], from = now - DAY, day0 = Math.floor(from / DAY) * DAY;
   for (let d = day0 - DAY; d <= now; d += DAY) {
-    for (const h of [4, 10]) slots.push({ kind: 'daily', slotUTC: d + h * HOUR });
+    for (const h of [5, 10]) slots.push({ kind: 'daily', slotUTC: d + h * HOUR });
   }
   return slots.filter(s => s.slotUTC > from && s.slotUTC <= now).sort((a, b) => a.slotUTC - b.slotUTC);
 }

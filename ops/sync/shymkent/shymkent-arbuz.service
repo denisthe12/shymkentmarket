@@ -13,7 +13,7 @@
 # The previous arbuz.json stays in place after any failure; the sync accepts it while it is younger than 36 hours.
 #
 # Retries: at most three starts (the first plus two) with a 20 minute pause. Worst case at 02:00 UTC:
-# 3 x 15 min + 2 x 20 min = 85 min, so it ends by 03:25 UTC, before the sync starts at 04:00 UTC.
+# 3 x 15 min + 2 x 20 min = 85 min, so it ends by 03:25 UTC, before the sync starts at 05:00 UTC.
 # After three failed starts within three hours systemd refuses another start until the window passes;
 # "systemctl reset-failed shymkent-arbuz.service" lifts that for a deliberate manual run.
 [Unit]

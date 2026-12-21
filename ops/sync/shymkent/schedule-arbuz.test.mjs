@@ -81,7 +81,7 @@ test('retries: only source-neutral failures, 20 minute pause, at most three star
   assert.ok(minutes(one(service.Unit, 'StartLimitIntervalSec')) >= 180, 'start-limit window of at least 3 hours');
 });
 
-test('worst case (three attempts plus two pauses) ends before the 04:00 UTC sync', () => {
+test('worst case (three attempts plus two pauses) ends before the 05:00 UTC sync', () => {
   const start = clock(one(timer.Timer, 'OnCalendar'));
   const attempts = Number(one(service.Unit, 'StartLimitBurst'));
   const worst = start + attempts * minutes(one(service.Service, 'TimeoutStartSec')) + (attempts - 1) * minutes(one(service.Service, 'RestartSec'));
