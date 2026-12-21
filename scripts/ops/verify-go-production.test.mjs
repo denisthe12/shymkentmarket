@@ -113,9 +113,8 @@ for (const kind of ['partial', 'oversize', 'invalid_length', 'bad_utf8', 'redire
 test('https transport uses https.get for the public host', async () => {
   const urls = [];
   const live = mock.method(http, 'get', (url, options, callback) => { const req = new EventEmitter(); req.destroy = () => {}; setImmediate(() => { const res = new EventEmitter(); res.destroy = () => {}; res.complete = true; res.statusCode = 200; res.headers = { 'content-type': 'application/json' }; callback(res); res.emit('data', Buffer.from(JSON.stringify(url.endsWith('live') ? { status: 'ok' } : { status: 'ready' }))); res.emit('end'); }); return req; });
-  const pub = mock.method(https, 'get', (url) => { urls.push(url); const req = new EventEmitter(); req.destroy = () => {}; return req; });
-  let timerMock; const original = globalThis.setTimeout;
-  timerMock = mock.method(globalThis, 'setTimeout', (fn, ms) => original(fn, 1));
-  try { const result = await createVerifier()(); assert.deepEqual(result.records.slice(0, 2).map(r => r.outcome), ['PASS', 'PASS']); assert.deepEqual(urls, ['https://shymkent.market/api/categories']); assert.equal(result.records[2].reason, 'timeout'); }
-  finally { live.mock.restore(); pub.mock.restore(); timerMock.mock.restore(); }
+  // The public call fails at once: shortening the shared timer would race the two local replies.
+  const pub = mock.method(https, 'get', (url) => { urls.push(url); const req = new EventEmitter(); req.destroy = () => {}; setImmediate(() => req.emit('error', Error('offline'))); return req; });
+  try { const result = await createVerifier()(); assert.deepEqual(result.records.slice(0, 2).map(r => r.outcome), ['PASS', 'PASS']); assert.deepEqual(urls, ['https://shymkent.market/api/categories']); assert.equal(result.records[2].reason, 'transport'); }
+  finally { live.mock.restore(); pub.mock.restore(); }
 });
