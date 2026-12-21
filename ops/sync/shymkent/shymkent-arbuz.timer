@@ -1,4 +1,4 @@
-# Schedule of the Shymkent Arbuz scrape: 07:00 Shymkent time (UTC+5) = 02:00 UTC, two hours before the first sync (04:00 UTC),
+# Schedule of the Shymkent Arbuz scrape: 07:00 Shymkent time (UTC+5) = 02:00 UTC, three hours before the first sync (05:00 UTC),
 # so that even three attempts (see shymkent-arbuz.service) finish before the sync starts.
 # The zone is written in the expression, so the schedule does not depend on the host time zone.
 # Installed by hand on the VPS as /etc/systemd/system/shymkent-arbuz.timer and enabled only with the

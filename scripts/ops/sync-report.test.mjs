@@ -18,18 +18,18 @@ const ok = (over = {}, day = 14) => ({ version: 1, lastSuccessAt: `2026-12-${day
   ledger: { daily: [], weekly: [], monthly: [] }, ...over });
 const freshBackup = ok({}, 13);
 const one = (now, runs, monitorState = okState(now - 3 * 60000), arbuz = freshArbuz) => buildReport({ now, runs, monitorState, arbuz, backup: freshBackup }).split('\n');
-const regular = [daily(D(13, 4, 0, 3)), daily(D(13, 10, 0, 9))];
-const slot10 = over => one(NOW, [daily(D(13, 4)), daily(D(13, 10), over)])[2];
+const regular = [daily(D(13, 5, 0, 3)), daily(D(13, 10, 0, 9))];
+const slot10 = over => one(NOW, [daily(D(13, 5)), daily(D(13, 10), over)])[2];
 
 test('Sunday example with skippedUnmapped tail', () => {
-  const runs = [daily(D(13, 4, 0, 3), { skippedUnmapped: { ARBUZ: 61 } }), daily(D(13, 10, 0, 9), { skippedUnmapped: { ARBUZ: 61 } })];
+  const runs = [daily(D(13, 5, 0, 3), { skippedUnmapped: { ARBUZ: 61 } }), daily(D(13, 10, 0, 9), { skippedUnmapped: { ARBUZ: 61 } })];
   assert.equal(buildReport({ now: NOW, runs, monitorState: okState(Date.UTC(2026, 11, 13, 10, 27)), arbuz: freshArbuz, backup: freshBackup }),
-    ['Отчёт Shymkent Market · 13 декабря', '✅ 09:00 — опубликовано, 3/3 сети · без карточки: ARBUZ 61',
+    ['Отчёт Shymkent Market · 13 декабря', '✅ 10:00 — опубликовано, 3/3 сети · без карточки: ARBUZ 61',
       '✅ 15:00 — опубликовано, 3/3 сети · без карточки: ARBUZ 61', '✅ Arbuz: файл обновлён в 07:00',
       '✅ Бэкап: B2 в 08:30, копий 14/8/12', '✅ Монитор API: OK, проверка в 15:27'].join('\n'));
 });
 test('parseRunFile keeps skippedUnmapped', () => {
-  assert.deepEqual(parseRunFile(JSON.stringify(daily(D(13, 4), { skippedUnmapped: { ARBUZ: 61 } }))).skippedUnmapped, { ARBUZ: 61 });
+  assert.deepEqual(parseRunFile(JSON.stringify(daily(D(13, 5), { skippedUnmapped: { ARBUZ: 61 } }))).skippedUnmapped, { ARBUZ: 61 });
 });
 test('skippedUnmapped: empty or zeros give no tail; several networks keep file key order', () => {
   assert.equal(slot10({ skippedUnmapped: {} }), '✅ 15:00 — опубликовано, 3/3 сети');
@@ -44,14 +44,14 @@ test('skippedUnmapped is ignored for code 1; kept for codes 3 and 4', () => {
   assert.equal(slot10({ exitCode: 3, stale: ['magnum'], stores: { magnum: 1, gramad: 0, arbuz: 0 }, ...big }),
     '⚠️ 15:00 — опубликовано, magnum из прошлого файла (скрапер упал) · без карточки: ARBUZ 61');
 });
-test('expectedSlots: 04:00 and 10:00 UTC inside (now-24h, now]', () => {
-  assert.deepEqual(expectedSlots(NOW), [{ kind: 'daily', slotUTC: D(13, 4, 0, 0) }, { kind: 'daily', slotUTC: D(13, 10, 0, 0) }]);
-  assert.deepEqual(expectedSlots(Date.UTC(2026, 11, 13, 3, 0)), [{ kind: 'daily', slotUTC: D(12, 4, 0, 0) }, { kind: 'daily', slotUTC: D(12, 10, 0, 0) }]);
+test('expectedSlots: 05:00 and 10:00 UTC inside (now-24h, now]', () => {
+  assert.deepEqual(expectedSlots(NOW), [{ kind: 'daily', slotUTC: D(13, 5, 0, 0) }, { kind: 'daily', slotUTC: D(13, 10, 0, 0) }]);
+  assert.deepEqual(expectedSlots(Date.UTC(2026, 11, 13, 3, 0)), [{ kind: 'daily', slotUTC: D(12, 5, 0, 0) }, { kind: 'daily', slotUTC: D(12, 10, 0, 0) }]);
   assert.equal(expectedSlots(NOW).filter(s => s.kind !== 'daily').length, 0);
 });
 test('weekly files are ignored', () => {
-  assert.equal(parseRunFile(JSON.stringify(weekly(D(13, 4)))), null);
-  assert.equal(pickRun({ kind: 'daily', slotUTC: D(13, 4, 0, 0) }, [weekly(D(13, 4))]), undefined);
+  assert.equal(parseRunFile(JSON.stringify(weekly(D(13, 5)))), null);
+  assert.equal(pickRun({ kind: 'daily', slotUTC: D(13, 5, 0, 0) }, [weekly(D(13, 5))]), undefined);
 });
 test('daily rows', () => {
   assert.equal(slot10(), '✅ 15:00 — опубликовано, 3/3 сети');
@@ -63,11 +63,11 @@ test('daily rows', () => {
 });
 test('running rows', () => {
   const run = ageMin => ({ status: 'running', finishedAt: null, exitCode: null, retention: null, startedAt: iso(NOW - ageMin * 60000) });
-  assert.equal(one(NOW, [daily(D(13, 4)), daily(D(13, 10), run(25))])[2], '❌ 15:00 — не завершился');
-  assert.equal(one(NOW, [daily(D(13, 4)), daily(D(13, 10), run(24))])[2], '⏳ 15:00 — ещё идёт');
+  assert.equal(one(NOW, [daily(D(13, 5)), daily(D(13, 10), run(25))])[2], '❌ 15:00 — не завершился');
+  assert.equal(one(NOW, [daily(D(13, 5)), daily(D(13, 10), run(24))])[2], '⏳ 15:00 — ещё идёт');
 });
 test('missing row', () => {
-  assert.equal(one(NOW, [daily(D(13, 4))])[2], '❌ 15:00 — прогон не найден');
+  assert.equal(one(NOW, [daily(D(13, 5))])[2], '❌ 15:00 — прогон не найден');
 });
 test('Arbuz line', () => {
   assert.equal(arbuzLine(NOW, { mtimeMs: Date.UTC(2026, 11, 13, 2, 0), stopped: false }), '✅ Arbuz: файл обновлён в 07:00');
@@ -106,7 +106,7 @@ test('stale monitor with queued alerts: staleness first, date only on another lo
   assert.equal(one(NOW, [], st(Date.UTC(2026, 11, 12, 9, 5), 5)).at(-1), '⚠️ Монитор API: не запускался с 14:05 (12 декабря), 5 неотправленных тревог');
 });
 test('manual rerun inside the slot hour wins', () => {
-  const runs = [daily(D(13, 4)), daily(D(13, 10), { exitCode: 1, published: false, stores: { magnum: 1, gramad: 0, arbuz: 0 } }), daily(D(13, 10, 20, 0))];
+  const runs = [daily(D(13, 5)), daily(D(13, 10), { exitCode: 1, published: false, stores: { magnum: 1, gramad: 0, arbuz: 0 } }), daily(D(13, 10, 20, 0))];
   assert.equal(one(NOW, runs)[2], '✅ 15:00 — опубликовано, 3/3 сети');
 });
 test('pickRun: other kind or outside hour is ignored', () => {
@@ -116,12 +116,12 @@ test('pickRun: other kind or outside hour is ignored', () => {
   assert.ok(pickRun(slot, [daily(D(13, 10, 59, 59))]));
 });
 test('parseRunFile validates shape', () => {
-  assert.ok(parseRunFile(JSON.stringify(daily(D(13, 4)))));
+  assert.ok(parseRunFile(JSON.stringify(daily(D(13, 5)))));
   assert.equal(parseRunFile('{"version":1'), null);
   assert.equal(parseRunFile('[]'), null);
-  assert.equal(parseRunFile(JSON.stringify({ ...daily(D(13, 4)), version: 2 })), null);
-  assert.equal(parseRunFile(JSON.stringify({ ...daily(D(13, 4)), startedAt: 'nope' })), null);
-  assert.equal(parseRunFile(JSON.stringify({ ...daily(D(13, 4)), status: 'weird' })), null);
+  assert.equal(parseRunFile(JSON.stringify({ ...daily(D(13, 5)), version: 2 })), null);
+  assert.equal(parseRunFile(JSON.stringify({ ...daily(D(13, 5)), startedAt: 'nope' })), null);
+  assert.equal(parseRunFile(JSON.stringify({ ...daily(D(13, 5)), status: 'weird' })), null);
 });
 test('sendReport retries three times 30 s apart then fails', async () => {
   const sleeps = []; let n = 0;
@@ -155,7 +155,7 @@ test('main offline does no I/O', async () => {
   assert.deepEqual(h.out, ['{"outcome":"OFFLINE"}', '{"outcome":"OFFLINE"}']);
 });
 test('main --run sends report, prints only fixed JSON, ignores foreign names and weekly files', async () => {
-  const files = { 'daily-20261213T040003Z.json': JSON.stringify(daily(D(13, 4))), 'daily-20261213T100009Z.json': JSON.stringify(daily(D(13, 10))),
+  const files = { 'daily-20261213T050003Z.json': JSON.stringify(daily(D(13, 5))), 'daily-20261213T100009Z.json': JSON.stringify(daily(D(13, 10))),
     'weekly-20261213T100009Z.json': JSON.stringify(weekly(D(13, 10), { exitCode: 9 })),
     '.tmp-daily-x.json': '{"version":1', 'notes.txt': 'secret', 'daily-bad.json': JSON.stringify(daily(D(13, 10), { exitCode: 9 })) };
   const h = harness(files, JSON.stringify(okState(Date.UTC(2026, 11, 13, 10, 27))) + '\n');
@@ -181,7 +181,7 @@ test('missing runs dir and invalid file still produce a report', async () => {
     const h = harness(files, null);
     assert.equal(await main(['--run'], env, h.deps), 0);
     const lines = h.sent[0].split('\n');
-    assert.equal(lines[1], '❌ 09:00 — прогон не найден');
+    assert.equal(lines[1], '❌ 10:00 — прогон не найден');
     assert.equal(lines[2], '❌ 15:00 — прогон не найден');
     assert.equal(lines[4], '❌ Бэкап: status.json не найден');
     assert.equal(lines[5], '❌ Монитор API: состояние не прочитано');
