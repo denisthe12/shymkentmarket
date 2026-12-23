@@ -87,12 +87,13 @@ latitude/longitude. No speculative id/category/image/store-name fields.
 Required baskets: storeCode/storeName/total/items. Item:
 categorySlug/categoryName/productId/name/price. Missing means productId/name/price
 all null, not 0. Total sums found prices only. Backend selects the cheapest offer
-of the concrete chain. Current fixed configuration has five slots (slot 5 since 2026-11-01;
-slots 4–5 replaced 2026-12-08 for Shymkent, where no chain sold the old Fruttis/Доширак items):
-`basket-milk` (milk 1 l), `basket-pasta` (pasta 400 g), `basket-rice` (rice 800 g),
-`basket-kefir` (kefir 1 l), `basket-butter` (butter 180 g). Each slot matches
-an exact size attribute and a name pattern inside one category, with no category
-fallback (`backend-go/internal/postgres/dashboard.go`); not a user cart/checkout. Slot slugs
+of the concrete chain. Since 2026-12-23 the configuration is seasonal: 14 New Year slots
+`basket-ny-*` (`backend-go/internal/dashboard/basket.go`); the regular five slots (milk, pasta,
+rice, kefir, butter) return after the holidays. A slot has a quantity, written in `categoryName`
+(«Мандарины, 2 кг»), and `price` is the cost of that quantity, so it can differ from the offer price:
+goods sold by weight use the per-kg price, packaged goods are scaled from the package size, eggs and
+bread are whole packages. Chains listed in `ExcludedStores` (Arbuz: Almaty prices) have no basket but
+stay in `summary`. There is no category fallback; not a user cart/checkout. Slot slugs
 remain strings, not a closed schema enum that would bar reviewed future configs.
 
 ## SZPT (socially significant food)

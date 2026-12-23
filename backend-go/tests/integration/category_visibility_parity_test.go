@@ -109,8 +109,8 @@ COMMIT;`)
 			t.Fatal("fixture store baskets differ")
 		}
 		for _, basket := range dashboard.Baskets {
-			if len(basket.Items) != 5 || basket.Items[0].CategorySlug != "basket-milk" || basket.Items[4].CategoryName != "Масло сливочное 180 г" {
-				t.Fatal("demo basket slug/label parity")
+			if len(basket.Items) != 14 || basket.Items[0].CategorySlug != "basket-ny-chicken" || basket.Items[13].CategoryName != "Чай чёрный, 250 г" {
+				t.Fatal("basket slug/label parity")
 			}
 		}
 	}

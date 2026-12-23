@@ -150,9 +150,10 @@ paths:
       summary: Get current snapshot analytics and fixed analytical baskets
       description: |
         Not a user cart or checkout. Baskets are always present (possibly an empty
-        array). Current slots are milk volumeMl=1000, sugar weightGrams=1000,
-        oil volumeMl=1000, without category fallback. This describes current
-        business configuration, not a universal closed enum for categorySlug.
+        array). Slots are a fixed, seasonally reviewed configuration without
+        category fallback, not a universal closed enum for categorySlug. An item
+        price is the cost of the slot quantity named in categoryName, so it can
+        differ from the offer price. Some chains may have no basket.
         Cheapest matching offer is selected separately per chain. Missing items
         have productId, name and price all null; total sums only found prices.
         Price spreads are ordered differencePercent DESC, then productId ASC.
