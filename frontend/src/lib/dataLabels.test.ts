@@ -13,6 +13,11 @@ describe('dataLabels', () => {
     expect(filterLabel(kk, { key: 'fatPercent', label: 'Жирность' })).toBe('Майлылығы')
   })
 
+  it('translates basket slots to Kazakh', () => {
+    expect(categoryName(kk, { slug: 'basket-ny-mandarins', name: 'Мандарины, 2 кг' })).toBe('Мандарин, 2 кг')
+    expect(categoryName(ru, { slug: 'basket-ny-mandarins', name: 'Мандарины, 2 кг' })).toBe('Мандарины, 2 кг')
+  })
+
   it('keeps the backend text in Russian and for unknown slugs/keys', () => {
     expect(categoryName(ru, { slug: 'dairy', name: 'Кисломолочные продукты и сыры' })).toBe(
       'Кисломолочные продукты и сыры',

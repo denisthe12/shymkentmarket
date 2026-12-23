@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"adilbaga/backend-go/internal/catalog"
+	"adilbaga/backend-go/internal/dashboard"
 	"adilbaga/backend-go/internal/postgres"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -299,26 +301,24 @@ func TestDeterministicCatalog(t *testing.T) {
 		if len(d.PriceSpreads) != 1 || d.PriceSpreads[0].ProductID != "p1" || d.PriceSpreads[0].DifferencePercent != 20 || len(d.Locations) != 2 {
 			t.Fatal("spreads/locations")
 		}
-		if len(d.Baskets) != 3 || d.Baskets[0].Total != 120 || d.Baskets[1].Total != 100 || d.Baskets[2].Total != 0 {
+		if len(d.Baskets) != 3 || d.Baskets[0].Total != 0 || d.Baskets[1].Total != 0 || d.Baskets[2].Total != 50 {
 			t.Fatal("store-specific basket prices")
 		}
-		wantKeys := []string{"basket-milk", "basket-pasta", "basket-rice", "basket-kefir", "basket-butter"}
-		wantNames := []string{"Молоко 1 л", "Макароны 400 г", "Рис 800 г", "Кефир 1 л", "Масло сливочное 180 г"}
 		for _, b := range d.Baskets {
-			if len(b.Items) != 5 {
-				t.Fatal("demo basket slots")
+			if len(b.Items) != len(dashboard.NewYearBasket) {
+				t.Fatal("basket slots")
 			}
 			for i, item := range b.Items {
-				if item.CategorySlug != wantKeys[i] || item.CategoryName != wantNames[i] {
-					t.Fatal("demo basket slot order/labels")
+				if item.CategorySlug != dashboard.NewYearBasket[i].Slug || item.CategoryName != dashboard.NewYearBasket[i].Name {
+					t.Fatal("basket slot order/labels")
 				}
 				if item.Price == nil && (item.ProductID != nil || item.Name != nil) {
 					t.Fatal("missing null semantics")
 				}
 			}
 		}
-		if p := d.Baskets[0].Items[0]; p.ProductID == nil || *p.ProductID != "p1" {
-			t.Fatal("case-insensitive cyrillic name match (Молоко Альфа)")
+		if got := basketPicks(d.Baskets[2]); !reflect.DeepEqual(got, map[string]string{"basket-ny-oil": "p4:50"}) {
+			t.Fatalf("STORE_C picks %v", got)
 		}
 	})
 	t.Run("hides a store without data in the current snapshot", func(t *testing.T) {
@@ -374,47 +374,64 @@ INSERT INTO offers (id,"canonicalProductId","rawProductId","storeId",price,"inSt
 			t.Fatalf("basket order after sortOrder change = %v", got)
 		}
 	})
-	t.Run("demo basket slot filters", func(t *testing.T) {
+	t.Run("basket slot filters and quantities", func(t *testing.T) {
 		// Extra rows are committed (the read-only pool is another session) and removed again below.
-		ids := `'bk-bad','bk-pasta','bk-oats','bk-rice','bk-noodle','bk-kefir','bk-kefir500','bk-kefirny','bk-butter','bk-spread','bk-nemoloko'`
 		t.Cleanup(func() {
-			_, err := admin.Exec(context.Background(), `DELETE FROM offers WHERE "canonicalProductId" IN (`+ids+`); DELETE FROM canonical_products WHERE id IN (`+ids+`); DELETE FROM categories WHERE id IN ('groats','dairy')`)
+			_, err := admin.Exec(context.Background(), `DELETE FROM offers WHERE id LIKE 'o-bk-%'; DELETE FROM raw_products WHERE id LIKE 'raw-bk-%';
+DELETE FROM canonical_products WHERE id LIKE 'bk-%'; DELETE FROM categories WHERE id LIKE 'bk-%'`)
 			if err != nil {
-				t.Error("demo basket fixture cleanup failed")
+				t.Error("basket fixture cleanup failed")
 			}
 		})
-		if _, err := admin.Exec(ctx, `INSERT INTO categories (id,slug,name,"filterSchema") VALUES ('groats','groats','Крупы',NULL),('dairy','dairy','Кисломолочные',NULL);
+		// Weighted rows are MAGNUM offers with rawPayload.isWeighted = true (offer_price_basis), priced per 1 kg.
+		if _, err := admin.Exec(ctx, `INSERT INTO categories (id,slug,name,"filterSchema") VALUES ('bk-veg','vegetables','Овощи',NULL),('bk-dairy','dairy','Кисломолочные',NULL),('bk-eggs','eggs','Яйца',NULL);
 INSERT INTO canonical_products (id,name,brand,"categoryId",attributes) VALUES
-('bk-bad','Молоко Битое','A','milk','{"volumeMl":"abc"}'),
-('bk-nemoloko','Напиток Nemoloko 1 л','A','milk','{"volumeMl":1000}'),
-('bk-pasta','Спагетти Pasta collection 400 г','A','groats','{"weightGrams":400}'),
-('bk-oats','Овсяные хлопья 400 г','A','groats','{"weightGrams":400}'),
-('bk-rice','Рис круглозерный 800 г','A','groats','{"weightGrams":800}'),
-('bk-noodle','Рисовая лапша 800 г','A','groats','{"weightGrams":800}'),
-('bk-kefir','Кефир Fixture 2,5% 1 л','A','dairy','{"volumeMl":1000}'),
-('bk-kefir500','Кефир Fixture 500 мл','A','dairy','{"volumeMl":500}'),
-('bk-kefirny','Кефирный продукт Fixture 1 л','A','dairy','{"volumeMl":1000}'),
-('bk-butter','Масло сливочное Fixture 72,5% 180 г','A','dairy','{"weightGrams":180}'),
-('bk-spread','Спред растительно-сливочный 180 г','A','dairy','{"weightGrams":180}');
+('bk-mandarin','Мандарин Fixture',NULL,'bk-veg','{}'),
+('bk-mandarin-pack','Мандарин Fixture в сетке',NULL,'bk-veg','{}'),
+('bk-cherry','Томаты черри Fixture',NULL,'bk-veg','{}'),
+('bk-tomato','ТОМАТЫ розовые',NULL,'bk-veg','{}'),
+('bk-butter','Масло сливочное Fixture 72,5% 180 г',NULL,'bk-dairy','{"weightGrams":180,"fatPercent":72.5}'),
+('bk-butter200','Масло сливочное Fixture 82,5% 200 г',NULL,'bk-dairy','{"weightGrams":200,"fatPercent":82.5}'),
+('bk-lowfat','Масло сливочное Fixture 61% 180 г',NULL,'bk-dairy','{"weightGrams":180,"fatPercent":61}'),
+('bk-nofat','Масло сливочное Fixture 180 г',NULL,'bk-dairy','{"weightGrams":180}'),
+('bk-badfat','Масло сливочное Fixture жирное 180 г',NULL,'bk-dairy','{"weightGrams":180,"fatPercent":"abc"}'),
+('bk-badsize','Масло сливочное Fixture 72,5%',NULL,'bk-dairy','{"weightGrams":"abc","fatPercent":72.5}'),
+('bk-cheese','Сыр Fixture 45% 350 г',NULL,'bk-dairy','{"weightGrams":350,"fatPercent":45}'),
+('bk-egg','Яйцо Fixture 10 шт',NULL,'bk-eggs','{}'),
+('bk-egg1','Яйцо Fixture',NULL,'bk-eggs','{}');
+INSERT INTO raw_products (id,"storeId","sourceProductId","rawName","rawPrice","snapshotId","rawPayload")
+SELECT 'raw-'||p.id,s.id,p.id,'Fixture',1,'fixture-internal-v1',jsonb_build_object('isWeighted',p.id IN ('bk-mandarin','bk-cherry','bk-tomato'))
+FROM canonical_products p CROSS JOIN stores s WHERE p.id LIKE 'bk-%' AND s.code='MAGNUM';
 INSERT INTO offers (id,"canonicalProductId","rawProductId","storeId",price,"inStock","snapshotAt","snapshotId")
-SELECT 'o-'||id,id,'r1','store-a',CASE id WHEN 'bk-pasta' THEN 185 WHEN 'bk-rice' THEN 636 WHEN 'bk-kefir' THEN 231 WHEN 'bk-butter' THEN 341 ELSE 1 END,true,'2026-10-01 10:00:00','fixture-internal-v1'
-FROM canonical_products WHERE id LIKE 'bk-%'`); err != nil {
-			t.Fatal("demo basket fixture insert failed")
+SELECT 'o-'||p.id,p.id,'raw-'||p.id,s.id,CASE p.id WHEN 'bk-mandarin' THEN 769 WHEN 'bk-tomato' THEN 1265 WHEN 'bk-butter' THEN 929
+ WHEN 'bk-butter200' THEN 1000 WHEN 'bk-cheese' THEN 1999 WHEN 'bk-egg' THEN 737 ELSE 1 END,true,'2026-10-01 10:00:00','fixture-internal-v1'
+FROM canonical_products p CROSS JOIN stores s WHERE p.id LIKE 'bk-%' AND s.code='MAGNUM'`); err != nil {
+			t.Fatalf("basket fixture insert failed: %v", err)
 		}
 		d, err := repo.GetDashboard(ctx)
 		if err != nil {
 			t.Fatal("non-numeric attribute must not fail the dashboard")
 		}
-		got := []string{}
-		for _, item := range d.Baskets[0].Items {
-			if item.ProductID == nil {
-				got = append(got, "")
-			} else {
-				got = append(got, *item.ProductID)
-			}
+		// 200 g for 1000 is cheaper per gram than 180 g for 929; 1999*400/350 = 2284.57 is rounded.
+		want := map[string]string{"basket-ny-mandarins": "bk-mandarin:1538", "basket-ny-tomatoes": "bk-tomato:1265",
+			"basket-ny-butter": "bk-butter200:1800", "basket-ny-cheese": "bk-cheese:2285", "basket-ny-eggs": "bk-egg:1474"}
+		if b := d.Baskets[0]; b.StoreCode != "MAGNUM" || !reflect.DeepEqual(basketPicks(b), want) || b.Total != 1538+1265+1800+2285+1474 {
+			t.Fatalf("%s picks %v total %d", b.StoreCode, basketPicks(b), b.Total)
 		}
-		if want := []string{"p1", "bk-pasta", "bk-rice", "bk-kefir", "bk-butter"}; !reflect.DeepEqual(got, want) || d.Baskets[0].Total != 120+185+636+231+341 {
-			t.Fatalf("STORE_A slots %v total %d", got, d.Baskets[0].Total)
+	})
+	t.Run("excluded store has no basket but stays in the summary", func(t *testing.T) {
+		t.Cleanup(func() {
+			if _, err := admin.Exec(context.Background(), `DELETE FROM offers WHERE id='o-arbuz'; DELETE FROM raw_products WHERE id='raw-arbuz'`); err != nil {
+				t.Error("arbuz fixture cleanup failed")
+			}
+		})
+		if _, err := admin.Exec(ctx, `INSERT INTO raw_products (id,"storeId","sourceProductId","rawName","rawPrice","snapshotId") SELECT 'raw-arbuz',id,'1','Fixture',10,'fixture-internal-v1' FROM stores WHERE code='ARBUZ';
+INSERT INTO offers (id,"canonicalProductId","rawProductId","storeId",price,"inStock","snapshotAt","snapshotId") SELECT 'o-arbuz','p4','raw-arbuz',id,10,true,'2026-10-01 10:00:00','fixture-internal-v1' FROM stores WHERE code='ARBUZ'`); err != nil {
+			t.Fatalf("arbuz fixture insert failed: %v", err)
+		}
+		d, err := repo.GetDashboard(ctx)
+		if err != nil || d.Summary.Stores != 4 || len(d.Baskets) != 3 {
+			t.Fatalf("stores %d baskets %d err %v", d.Summary.Stores, len(d.Baskets), err)
 		}
 	})
 	t.Run("restricted role and read-only pool", func(t *testing.T) {
@@ -505,4 +522,15 @@ func TestBootstrapFailsClosed(t *testing.T) {
 			assertSameSnapshot(t, before, securitySnapshot(t, ctx, admin))
 		})
 	}
+}
+
+// basketPicks maps slot slug to "productId:price" for the found positions.
+func basketPicks(b dashboard.Basket) map[string]string {
+	out := map[string]string{}
+	for _, item := range b.Items {
+		if item.ProductID != nil {
+			out[item.CategorySlug] = fmt.Sprintf("%s:%d", *item.ProductID, *item.Price)
+		}
+	}
+	return out
 }

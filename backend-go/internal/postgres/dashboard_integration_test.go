@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"adilbaga/backend-go/internal/dashboard"
 	"github.com/jackc/pgx/v5"
 	"net/url"
 	"os"
@@ -24,7 +25,11 @@ func TestLocalDashboardPlan(t *testing.T) {
 	}
 	defer pool.Close()
 	var plan []byte
-	if err := pool.QueryRow(t.Context(), "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+dashboardSQL).Scan(&plan); err != nil {
+	args, err := dashboardArgs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), "EXPLAIN (ANALYZE,BUFFERS,FORMAT JSON) "+dashboardSQL, args...).Scan(&plan); err != nil {
 		t.Fatal("LOCAL dashboard plan failed")
 	}
 	t.Logf("dashboard aggregate: one SQL roundtrip, plan bytes=%d", len(plan))
@@ -35,14 +40,13 @@ func TestLocalDashboardPlan(t *testing.T) {
 	if result.Summary.CanonicalProducts != 849 || len(result.Locations) != 15 {
 		t.Fatal("explicit current restored clone population differs")
 	}
-	wantKeys := []string{"basket-milk", "basket-pasta", "basket-rice", "basket-kefir", "basket-butter"}
 	for _, b := range result.Baskets {
-		if len(b.Items) != 5 {
-			t.Fatal("demo basket slots")
+		if len(b.Items) != len(dashboard.NewYearBasket) {
+			t.Fatal("basket slots")
 		}
 		total := 0
 		for i, item := range b.Items {
-			if item.CategorySlug != wantKeys[i] {
+			if item.CategorySlug != dashboard.NewYearBasket[i].Slug {
 				t.Fatal("slot order")
 			}
 			if item.Price != nil {
